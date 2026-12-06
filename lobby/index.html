@@ -2838,6 +2838,7 @@ function nugCompanion() {
 const HERD = { on: false, t: 0, pen: null, r: 2.8, sheep: [], bark: 0, best: store.get('herdBest') || 0 };
 function startHerding() {
   if (scene !== 'lobby') return;
+  if (ISLE) return say('Herding happens in the lobby. Press <b>B</b> to go back!', 3000);
   if (HERD.on) return say('Already herding! Get those sheep in the glowing pen!', 2000);
   const px = E.player_x(), py = E.player_y(), pz = E.player_z();
   let pen = null;
@@ -3965,7 +3966,7 @@ function buildFunBits() {
 let boostT = 0, padCool = 0;
 function padStep(dt) {
   boostT = Math.max(0, boostT - dt); padCool = Math.max(0, padCool - dt);
-  if (scene !== 'lobby') return;
+  if (scene !== 'lobby' || ISLE) return;
   if (E.is_riding()) {
     if (STRIPS.has(Math.floor(E.dog_x()) + ',' + Math.floor(E.dog_z()))) { if (boostT < 0.2) { sfx('whoosh'); say('<b>TURBO STRIP!</b> Zoom!', 1200); } boostT = 1.3; }
     return;
@@ -4012,7 +4013,7 @@ function openMenu() {
   if (inGame) $('menuTitle').textContent = GAMES[scene].title + ' · PAUSED';
   $('menuFinish').hidden = scene !== 'build';
   $('menuSave').hidden = scene !== 'survival';
-  $('menuClose').textContent = inGame ? 'RESUME' : 'BACK TO LOBBY';
+  $('menuClose').textContent = inGame ? 'RESUME' : ISLE ? 'KEEP RACING' : 'BACK TO LOBBY';
   $('menu').hidden = false; releaseMouse();
 }
 function closeMenu() { $('menu').hidden = true; }
@@ -4033,7 +4034,7 @@ function showResult(title, color, sub, lines, keep) {
 }
 let keepFn = null;
 $('resKeep').addEventListener('click', () => { $('result').hidden = true; if (G) G.over = false; lockMouse(); if (keepFn) { const f = keepFn; keepFn = null; f(); } });
-$('resAgain').addEventListener('click', () => { $('result').hidden = true; if (scene === 'duo') Duo.start(); else loadGame(gameIdx); lockMouse(); });
+$('resAgain').addEventListener('click', () => { $('result').hidden = true; if (ISLE) isleGo(ISLE.k); else if (scene === 'duo') Duo.start(); else loadGame(gameIdx); lockMouse(); });
 $('resLobby').addEventListener('click', () => { $('result').hidden = true; toLobby(); lockMouse(); });
 
 let lastWhistle = 0;
@@ -4073,7 +4074,7 @@ function whistle() {
 function ride() {
   if (scene !== 'lobby') return;
   const r = E.toggle_ride();
-  if (r === 1) { say('<b>Yee-haw!</b> Saddle up, partner! Hold <b>right-click</b> for TURBO, Space jumps 3 blocks!'); say('Ride through the checkered arch to race a lap!', 6000); }
+  if (r === 1) { say('<b>Yee-haw!</b> Saddle up, partner! Hold <b>right-click</b> for TURBO, Space jumps 3 blocks!'); say(ISLE ? 'Race to the finish!' : 'Ride through the checkered arch to race a lap!', 6000); if (!ISLE) say('NEW: <b>Nugget Race Islands</b>! Press <b>E</b> and pick Easy, Medium or Hard.', 8000); }
   else if (r === 0) { say('You hopped off. Nugget sits and wags.'); race.on = false; }
   else { say('Get closer to Nugget to ride. Press Q to whistle him over.'); }
 }
@@ -7444,7 +7445,7 @@ const DUO_LAPS = 3;
 const Duo = {
   title: '2-PLAYER RACE', yaw: 0, use: '',
   start() {
-    if (scene !== 'lobby') toLobby();
+    if (scene !== 'lobby' || ISLE) toLobby();
     if (E.is_riding()) E.toggle_ride();
     resetHud(); scene = 'duo'; gameIdx = -1; lastBoard = '';
     E.set_player(32.5, 17, 24.5); race.on = false;
@@ -8659,6 +8660,7 @@ const GAMES = { survival: Survival, build: Build, parkour: Parkour, wars: Wars, 
 
 // ---------- scene switching ----------
 function loadWorld(mode) {
+  isleOff(true);   // leaving a Nugget race island
   useWasm();
   if (E.is_riding()) E.toggle_ride();
   if (mode === 0) { E.generate(20261108); buildLobbyExtras(); } else E.generate_scene(mode === 5 ? 3 : mode, 20261108);
@@ -8731,7 +8733,7 @@ addEventListener('keydown', (e) => {
     if (e.code === 'KeyP') Parkour.share();
     if (e.code === 'Delete' && G.mode === 'edit') Parkour.clearCourse();
   }
-  if (e.code === 'KeyB' && !joining) { if (scene !== 'lobby') toLobby(); else { if (E.is_riding()) E.toggle_ride(); E.respawn_player(); yaw = 0; pitch = -0.05; race.on = false; say('Back at spawn.', 3000); } }
+  if (e.code === 'KeyB' && !joining) { if (scene !== 'lobby' || ISLE) toLobby(); else { if (E.is_riding()) E.toggle_ride(); E.respawn_player(); yaw = 0; pitch = -0.05; race.on = false; say('Back at spawn.', 3000); } }
   if (e.code === 'KeyQ') whistle();
   if (e.code === 'KeyR' && scene === 'lobby' && !anyDialog()) setPower();
   if (SMP_ON && scene === 'survival' && G && G.smp && !anyDialog() && (e.code === 'Enter' || e.code === 'Slash' || e.code === 'KeyT')) { e.preventDefault(); SMP.openChat(e.code === 'Slash' ? '/' : ''); return; }
@@ -9283,6 +9285,348 @@ function outlineVerts(h) {
   return new Float32Array(V);
 }
 
+// ---------- NUGGET RACE ISLANDS: three floating islands, each with its own race track ----------
+// Easy (about 10 s), Medium (about 20 s) and Hard (about 45 s). Ride Nugget around the laps,
+// try to beat the target time, and get onto that island's top-10 scoreboard (shared by everybody).
+// You stay in the lobby "scene" (so riding Nugget works the same), but the world is swapped for the island.
+var ISLE = null;                                  // the island you're on right now (null = the normal lobby)
+var ISLE_LB = { easy: null, medium: null, hard: null };   // top 10 from the shared online scoreboard
+var ISLE_NET = { db: null, id: null, tried: false };
+const ISLE_Y = 16;                                // the island floor (you ride at y = 17)
+const ISLE_DEFS = [
+  { key: 'easy', name: 'EASY ISLAND', short: 'Easy', color: '#6fbf4a', wool: 26, laps: 2, target: 10, width: 7, fill: true, bones: 3,
+    note: 'a little oval · 2 laps',
+    start: [24, 23.5], h: 0, segs: [['L', 16], ['A', 8.5, 180], ['L', 16], ['A', 8.5, 180]] },
+  { key: 'medium', name: 'MEDIUM ISLAND', short: 'Medium', color: '#ffd36b', wool: 25, laps: 2, target: 20, width: 5, fill: true, bones: 5,
+    note: 'S-bends and hurdles · 2 laps',
+    start: [19, 20], h: 0, segs: [['L', 30], ['A', 8, 90], ['L', 14], ['A', 8, 90], ['L', 2], ['A', 6, 90], ['L', 4], ['A', 6, -90], ['L', 2], ['A', 6, -90], ['L', 4], ['A', 6, 90], ['L', 2], ['A', 8, 90], ['L', 14], ['A', 8, 90]],
+    hurdles: [[10, -1], [20, 1], [50, -1], [140, 1]] },   // [blocks from the start line, which half of the track]
+  { key: 'hard', name: 'HARD ISLAND', short: 'Hard', color: '#ff5a50', wool: 23, laps: 3, target: 45, width: 3, fill: false, bones: 10,
+    note: 'skinny sky roads, hairpins, jumps and gaps · 3 laps',
+    start: [10, 17], h: Math.PI / 2, segs: [['L', 36], ['A', 6, -180], ['L', 36], ['A', 6, 180], ['L', 36], ['A', 6, -180], ['L', 36], ['L', 6], ['A', 7, -90], ['L', 22], ['A', 7, -90], ['L', 6]],
+    hurdles: [[12, 0], [80, 0], [121, 0], [190, 0]], gaps: [26, 66, 135, 176] },   // hurdles and gaps go all the way across: jump with Space!
+];
+const ISLE_STEP = 0.25;                           // the track's middle line has a point every quarter block
+// the middle line of a track: straight bits ('L', length) and curves ('A', radius, degrees; + turns left, - turns right)
+function islePath(D) {
+  let [x, z] = D.start, h = D.h; const pts = [[x, z]];
+  for (const s of D.segs) {
+    if (s[0] === 'L') { const n = Math.round(s[1] / ISLE_STEP); for (let i = 0; i < n; i++) { x += Math.cos(h) * ISLE_STEP; z += Math.sin(h) * ISLE_STEP; pts.push([x, z]); } }
+    else {
+      const r = s[1], a = s[2] * Math.PI / 180, n = Math.round(Math.abs(a) * r / ISLE_STEP), da = a / n;
+      for (let i = 0; i < n; i++) { h += da / 2; x += Math.cos(h) * r * Math.abs(da); z += Math.sin(h) * r * Math.abs(da); h += da / 2; pts.push([x, z]); }
+    }
+  }
+  pts.pop();                                      // the last point is the start again
+  return pts;
+}
+const islePt = (I, i) => I.pts[((i % I.N) + I.N) % I.N];
+function isleDir(I, i) { const a = islePt(I, i - 2), b = islePt(I, i + 2), dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; }
+function isleInside(poly, x, z) {                 // is (x, z) inside the loop? (fills in the middle of the island)
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a[1] > z) !== (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+function isleHash(x, z) { let h = (x * 374761393 + z * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+// build one island into the (empty) world
+function isleBuild(D, I) {
+  const W = 64, half = D.width / 2, pts = I.pts, N = I.N;
+  for (let x = 0; x < W; x++) for (let z = 0; z < W; z++) for (let y = 0; y < 40; y++) if (E.get_block(x, y, z)) E.set_block(x, y, z, 0);
+  const poly = pts.filter((q, i) => i % 4 === 0);
+  const land = new Uint8Array(W * W), dist = new Float32Array(W * W).fill(99), near = new Int32Array(W * W);
+  for (let x = 0; x < W; x++) for (let z = 0; z < W; z++) {
+    const cx = x + 0.5, cz = z + 0.5; let best = 1e9, bi = 0;
+    for (let i = 0; i < N; i += 2) { const p = pts[i], d = (p[0] - cx) ** 2 + (p[1] - cz) ** 2; if (d < best) { best = d; bi = i; } }
+    const d = Math.sqrt(best), k = x * W + z; dist[k] = d; near[k] = bi;
+    if (d <= half + (D.fill ? 3 : 2) || (D.fill && isleInside(poly, cx, cz))) land[k] = 1;
+  }
+  // gaps: holes all the way across the road (Hard)
+  const hole = new Uint8Array(W * W);
+  for (const gs of D.gaps || []) {
+    const i0 = Math.round(gs / ISLE_STEP), i1 = i0 + Math.round(3 / ISLE_STEP);
+    for (let x = 0; x < W; x++) for (let z = 0; z < W; z++) { const k = x * W + z; if (land[k] && near[k] >= i0 && near[k] <= i1) hole[k] = 1; }
+  }
+  for (let x = 0; x < W; x++) for (let z = 0; z < W; z++) {
+    const k = x * W + z; if (!land[k] || hole[k]) continue;
+    const d = dist[k];
+    let top = 1;
+    if (d <= half) top = d > half - 1 ? ((((x + z) >> 1) % 2) ? 23 : 29) : 31;   // red and white curbs, gray road
+    E.set_block(x, ISLE_Y, z, top);
+    // the dirt and stone belly under the island: deeper near the middle
+    let around = 0; for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) { const xx = x + dx, zz = z + dz; if (xx >= 0 && zz >= 0 && xx < W && zz < W && land[xx * W + zz]) around++; }
+    const deep = 1 + Math.floor(around / 49 * (D.fill ? 7 : 2)) + (isleHash(x, z) < 0.25 ? 1 : 0);
+    for (let y = ISLE_Y - 1; y >= ISLE_Y - deep && y > 2; y--) E.set_block(x, y, z, y >= ISLE_Y - 2 ? 2 : 3);
+  }
+  // trees on the grass, well away from the road
+  for (let x = 2; x < W - 2; x++) for (let z = 2; z < W - 2; z++) {
+    const k = x * W + z; if (!land[k] || dist[k] < half + 4 || isleHash(x, z) > 0.035) continue;
+    let ok = true; for (let dx = -3; dx <= 3 && ok; dx++) for (let dz = -3; dz <= 3; dz++) if (!land[(x + dx) * W + z + dz] || E.get_block(x + dx, ISLE_Y + 1, z + dz)) { ok = false; break; }
+    if (!ok) continue;
+    for (let y = ISLE_Y + 1; y <= ISLE_Y + 3; y++) E.set_block(x, y, z, 5);
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let y = ISLE_Y + 3; y <= ISLE_Y + 5; y++) {
+      if (Math.abs(dx) + Math.abs(dz) + (y - ISLE_Y - 3) > 3 || (dx === 0 && dz === 0 && y < ISLE_Y + 4)) continue;
+      if (!E.get_block(x + dx, y, z + dz)) E.set_block(x + dx, y, z + dz, 6);
+    }
+  }
+  const across = (i, from, to, fn) => {           // every block across the road at point i
+    const p = islePt(I, i), [tx, tz] = isleDir(I, i), nx = -tz, nz = tx, seen = new Set();
+    for (let o = from; o <= to; o += 0.25) { const bx = Math.floor(p[0] + nx * o), bz = Math.floor(p[1] + nz * o), key = bx + ',' + bz; if (!seen.has(key)) { seen.add(key); fn(bx, bz, o); } }
+  };
+  // hurdles: wooden bars (Medium: half the road, steer around them · Hard: the whole road, jump them)
+  for (const [s, side] of D.hurdles || []) {
+    const i = Math.round(s / ISLE_STEP), from = side > 0 ? 0 : -half, to = side < 0 ? 0 : half;
+    for (const di of [0, 1]) across(i + di, from, to, (bx, bz) => { if (E.get_block(bx, ISLE_Y, bz)) E.set_block(bx, ISLE_Y + 1, bz, 7); });
+  }
+  // the checkered start / finish line and a big arch in the island's color
+  for (const di of [0, 2]) across(di, -half, half, (bx, bz, o) => E.set_block(bx, ISLE_Y, bz, (Math.round(o * 2) + di) % 2 ? 30 : 29));
+  const p = islePt(I, 0), [tx, tz] = isleDir(I, 0), nx = -tz, nz = tx, post = half + 1;
+  for (const sd of [-1, 1]) { const bx = Math.floor(p[0] + nx * post * sd), bz = Math.floor(p[1] + nz * post * sd); for (let y = ISLE_Y; y <= ISLE_Y + 5; y++) E.set_block(bx, y, bz, y === ISLE_Y + 5 ? 21 : 8); }
+  across(0, -post, post, (bx, bz, o) => E.set_block(bx, ISLE_Y + 6, bz, Math.round(o) % 2 ? D.wool : 30));
+  I.label = [p[0], ISLE_Y + 8.4, p[1]];
+}
+// ---------- going to an island ----------
+const ISLE_SLOTS = [
+  { tip: 'Game menu (E)', icon: 'compass', act: () => openMenu() },
+  { tip: 'Whistle for Nugget (Q)', icon: 'whistle', act: () => whistle() },
+  { tip: 'Ride Nugget (F)', icon: 'saddle', act: () => ride() },
+  { tip: 'Easy island (about 10 s)', block: 26, act: () => isleGo(0) },
+  { tip: 'Medium island (about 20 s)', block: 25, act: () => isleGo(1) },
+  { tip: 'Hard island (about 45 s)', block: 23, act: () => isleGo(2) },
+  { tip: 'Race this island again', color: '#ffd36b', act: () => { if (ISLE) isleGo(ISLE.k); } },
+  { tip: 'Change my scoreboard name', color: '#a35cff', act: () => isleAskName(() => { if (ISLE) isleHud(true); }) },
+  { tip: 'Back to the lobby (B)', icon: 'bed', act: () => toLobby() },
+];
+function isleGo(k) {
+  const D = ISLE_DEFS[k];
+  if (scene !== 'lobby') toLobby();              // leave any other game first
+  isleOff(true);
+  if (typeof herdStop === 'function') { try { herdStop(true); } catch (e) {} }
+  if (typeof useWasm === 'function') useWasm();
+  closeMenu(); $('result').hidden = true;
+  race.on = false;
+  E.generate(20261108);                           // a fresh world (this also gets you off Nugget)...
+  const pts = islePath(D);
+  const I = { k, D, pts, N: pts.length, L: pts.length * ISLE_STEP, state: 'count', count: 3.5, t: 0, laps: 0, idx: 0, prog: 0, offT: 0, nagT: 0, lastLapT: 0, label: [32, 25, 32] };
+  isleBuild(D, I);                                // ...that becomes the island
+  uploadWorld(); worldDirty = false;
+  ISLE = I;
+  isleSpawn(I, I.N - 12);                         // 3 blocks before the start line
+  I.prog = -12;
+  isleMount();
+  setHotbar(ISLE_SLOTS); pick(2, true);
+  $('board').hidden = true; isleBoard.hidden = false;
+  trackLabel.innerHTML = `${D.name}<small>start · finish</small>`; trackLabel.style.color = D.color;
+  banner(D.name, `${D.laps} laps · target ${D.target} seconds · get ready!`, D.color, 2600);
+  say(`<b style="color:${D.color}">${D.name}</b>: ${D.note}. Beat <b>${D.target} seconds</b> to earn a star!`, 9000);
+  say('Hold <b>W</b> to run, steer with the <b>mouse</b>, <b>right-click</b> for turbo, <b>Space</b> to jump. Fell off? You pop back onto the track.', 9000);
+  say('Pick another island with <b>4 5 6</b>. Press <b>B</b> to go back to the lobby.', 9000);
+  isleConnect(); isleHud(true);
+  sfx('click');
+}
+function isleSpawn(I, i) {
+  const p = islePt(I, i), [tx, tz] = isleDir(I, i);
+  I.idx = ((i % I.N) + I.N) % I.N;
+  E.set_player(p[0], ISLE_Y + 1.05, p[1]);
+  if (!E.is_riding()) { const f = new Float32Array(E.memory.buffer, 1240, 3); f[0] = p[0] - tx * 0.6; f[1] = p[1] - tz * 0.6; f[2] = ISLE_Y + 1; }   // Nugget's spot lives in the engine's memory
+  yaw = Math.atan2(tx, tz); pitch = -0.08;
+}
+function isleMount() { if (!E.is_riding()) { const r = E.toggle_ride(); if (r !== 1 && E.is_riding()) E.toggle_ride(); } }
+function isleOff(quiet) {
+  if (!ISLE) return;
+  ISLE = null;
+  isleBoard.hidden = true; $('board').hidden = false;
+  trackLabel.innerHTML = (typeof dn === 'function' ? dn : (s) => s)('NUGGET RACEWAY<small>ride through to start a lap</small>'); trackLabel.style.color = 'var(--gold)';
+  $('isleName').hidden = true;
+}
+// ---------- the race ----------
+function isleStep(dt) {
+  const I = ISLE; if (!I) return;
+  if (I.state === 'count') {
+    const p = islePt(I, I.N - 12); E.set_player(p[0], Math.max(E.player_y(), ISLE_Y + 1.05), p[1]);   // wait at the start
+    if (!E.is_riding()) isleMount();
+    const b = Math.ceil(I.count); I.count -= dt; const a = Math.ceil(I.count);
+    if (a !== b && a > 0 && a <= 3) { banner(String(a), 'Get ready…', I.D.color, 700); sfx('click'); }
+    if (I.count <= 0) { I.state = 'race'; banner('GO, NUGGET, GO!', '', '#6fbf4a', 900); sfx('bark'); }
+    isleHud(); return;
+  }
+  if (I.state !== 'race') return;
+  I.t += dt;
+  const x = E.player_x(), y = E.player_y(), z = E.player_z(), riding = E.is_riding();
+  if (y < ISLE_Y - 7) { isleRespawn(); return; }
+  // where along the track are you? (only a little way back or ahead counts, so no shortcuts)
+  let best = 1e9, bi = I.idx;
+  for (let o = -40; o <= 110; o++) { const i = (I.idx + o + I.N) % I.N, p = I.pts[i], d = (p[0] - x) ** 2 + (p[1] - z) ** 2; if (d < best) { best = d; bi = i; } }
+  const off = Math.sqrt(best) > I.D.width / 2 + 2;
+  I.offT = off ? I.offT + dt : 0;
+  if (I.offT > 1.2) warn('Follow the track! Go back to the road to keep your lap counting.');
+  if (riding && !off) {
+    let delta = bi - I.idx; if (delta > I.N / 2) delta -= I.N; if (delta < -I.N / 2) delta += I.N;
+    I.prog += delta; I.idx = bi;
+  }
+  if (!riding) { I.nagT -= dt; if (I.nagT <= 0) { say('Hop back on <b>Nugget</b> (press <b>F</b>)! Laps only count while you ride.', 3500); I.nagT = 5; } }
+  // laps
+  if (I.prog >= I.N * (I.laps + 1)) {
+    I.laps++;
+    const lapTime = I.t - I.lastLapT; I.lastLapT = I.t;
+    if (I.laps >= I.D.laps) { isleFinish(); return; }
+    sfx('goal');
+    banner(I.laps === I.D.laps - 1 ? 'FINAL LAP!' : `LAP ${I.laps + 1} OF ${I.D.laps}`, `last lap ${isleFmt(lapTime)}`, I.D.color, 1400);
+  }
+  isleHud();
+}
+// fell off: pop back onto the road a little way behind where you were (never into a gap)
+function isleRespawn() {
+  const I = ISLE; if (!I) return;
+  let i = I.idx, back = 0;
+  for (let k = 0; k < I.N; k++) {
+    const p = islePt(I, i), solid = E.get_block(Math.floor(p[0]), ISLE_Y, Math.floor(p[1])) && !E.get_block(Math.floor(p[0]), ISLE_Y + 1, Math.floor(p[1]));
+    if (solid && back >= 8) break;
+    i--; back++;
+  }
+  I.prog -= back;
+  isleSpawn(I, i);
+  isleMount();
+  sfx('hit');
+  say('Splat! Back on the track. Jump the gaps with <b>Space</b>!', 2500);
+}
+function isleFinish() {
+  const I = ISLE, D = I.D, t = I.t, key = D.key;
+  I.state = 'done';
+  const bests = store.get('isleBest') || {}, old = bests[key], rec = old == null || t < old;
+  if (rec) { bests[key] = t; store.set('isleBest', bests); }
+  const star = t <= D.target;
+  earn(D.bones + (star ? 5 : 0), `${D.short} island${star ? ' · beat the target!' : ''}`);
+  if (rec) fireworks(4);
+  const show = () => {
+    if (ISLE !== I) return;
+    const list = isleList(key), rank = list.findIndex((e) => e.me) + 1;
+    showResult(`${D.name} COMPLETE!`, D.color, star ? `⭐ You beat the ${D.target}-second target!` : `So close! Can you beat ${D.target} seconds?`, [
+      ['Your time', `<b>${isleFmt(t)}</b>`],
+      ['Target', `${D.target} seconds`],
+      ['Your best', isleFmt(rec ? t : old) + (rec ? ' <b style="color:#ffd36b">NEW BEST!</b>' : '')],
+      ['Scoreboard', rank ? `You're <b>#${rank}</b> on the ${D.short} top 10!` : 'Not on the top 10 yet. Try again!'],
+    ]);
+  };
+  if (rec) isleAskName(() => { islePost(key, t); setTimeout(show, ISLE_NET.db ? 900 : 0); }, true);
+  else show();
+}
+// ---------- scoreboards: top 10 per island, shared by everybody ----------
+const isleClean = (s) => String(s || '').replace(/[^A-Za-z0-9_ .-]/g, '').trim().slice(0, 16);
+const isleEsc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const isleFmt = (t) => t == null ? '—' : t < 60 ? t.toFixed(2) + 's' : Math.floor(t / 60) + ':' + (t % 60 < 10 ? '0' : '') + (t % 60).toFixed(2);
+function isleMyName() { return isleClean(store.get('isleName')) || isleClean(store.get('smpName')); }
+async function isleConnect() {
+  if (ISLE_NET.tried) return; ISLE_NET.tried = true;
+  const c = window.claude; if (!c || typeof c.use !== 'function') return;
+  try {
+    const wait = (p) => Promise.race([Promise.resolve().then(() => c.use(p)).catch(() => null), new Promise((r) => setTimeout(r, 10000, null))]);
+    const [db, user] = await Promise.all([wait('db'), wait('user')]);
+    if (!db || !user) return;
+    ISLE_NET.id = await user.id(); if (!ISLE_NET.id) return;
+    ISLE_NET.db = db;
+    for (const D of ISLE_DEFS) {
+      db.collection('isle_' + D.key).orderBy('t').limit(10).onSnapshot((snap) => {
+        const list = [];
+        for (const d of snap.docs) { const v = d.data() || {}; if (typeof v.t === 'number' && v.t > 1) list.push({ name: isleClean(v.name) || 'Someone', t: v.t, me: d.id === ISLE_NET.id }); }
+        ISLE_LB[D.key] = list; isleHud(true);
+      }, () => {});
+    }
+  } catch (e) { ISLE_NET.db = null; }
+}
+function isleList(key) {
+  if (ISLE_NET.db && ISLE_LB[key]) return ISLE_LB[key];
+  const me = isleMyName();
+  return ((store.get('isleLocal') || {})[key] || []).map((e) => ({ name: e.name, t: e.t, me: !!me && e.name === me }));
+}
+function islePost(key, t) {
+  const name = isleMyName() || 'Player';
+  // this computer's own top 10 (used when the online scoreboard isn't there)
+  const all = store.get('isleLocal') || {}, list = (all[key] || []).filter((e) => e.name !== name || e.t < t);
+  if (!list.some((e) => e.name === name)) list.push({ name, t });
+  list.sort((a, b) => a.t - b.t); all[key] = list.slice(0, 10); store.set('isleLocal', all);
+  // the shared scoreboard: one entry per person, their best time
+  const db = ISLE_NET.db, id = ISLE_NET.id; if (!db || !id) return;
+  const ref = db.doc('isle_' + key + '/' + id);
+  ref.get().then((s) => {
+    const cur = s && s.exists ? s.data() : null;
+    if (cur && typeof cur.t === 'number' && cur.t <= t && cur.name === name) return;
+    return ref.set({ name, t: Math.round(Math.min(t, cur && typeof cur.t === 'number' ? cur.t : t) * 100) / 100, at: Date.now() });
+  }).catch(() => warn('Could not reach the online scoreboard. Your time is saved on this computer.'));
+}
+// asks for your name the first time (or when you pick "Change my scoreboard name")
+function isleAskName(done, onlyIfMissing) {
+  if (onlyIfMissing && isleMyName()) { done(); return; }
+  const box = $('isleName'), inp = $('isleNameIn');
+  inp.value = isleMyName(); box.hidden = false; releaseMouse();
+  setTimeout(() => inp.focus(), 30);
+  const finish = (save) => {
+    box.hidden = true; $('isleNameOk').onclick = null; $('isleNameSkip').onclick = null; inp.onkeydown = null;
+    if (save) { const n = isleClean(inp.value); if (n) { store.set('isleName', n); if (ISLE_NET.db) for (const D of ISLE_DEFS) { const b = (store.get('isleBest') || {})[D.key]; if (b != null) islePost(D.key, b); } } }
+    done();
+  };
+  $('isleNameOk').onclick = () => finish(true);
+  $('isleNameSkip').onclick = () => finish(false);
+  inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); };
+}
+// the island's scoreboard on the right side of the screen
+let isleHudAt = 0;
+function isleHud(force) {
+  const I = ISLE; if (!I) return;
+  const now = performance.now(); if (!force && now - isleHudAt < 150) return; isleHudAt = now;
+  const D = I.D, best = (store.get('isleBest') || {})[D.key], list = isleList(D.key);
+  const lap = I.state === 'count' ? 'Get ready…' : I.state === 'done' ? 'Finished!' : `Lap ${Math.min(D.laps, I.laps + 1)} of ${D.laps}`;
+  let h = `<h2 style="color:${D.color}">${D.name}</h2>`
+    + `<div class="big">${isleFmt(I.t)}</div>`
+    + `<div class="row"><span>${lap}</span></div><div class="row"><span>Target</span><span>${D.target} seconds</span></div>`
+    + `<div class="row"><span>Your best</span><span>${isleFmt(best)}</span></div><hr>`
+    + `<h2>TOP 10 · ${ISLE_NET.db ? 'EVERYBODY' : 'THIS COMPUTER'}</h2>`;
+  if (!list.length) h += '<div class="row note">No times yet. Be the first!</div>';
+  list.slice(0, 10).forEach((e, i) => {
+    const place = ['1st', '2nd', '3rd'][i] || (i + 1) + 'th', col = ['#ffd36b', '#d8dde3', '#d08a4a'][i] || 'var(--ink)';
+    h += `<div class="row"${e.me ? ' style="background:rgba(255,211,107,.15)"' : ''}><span><b style="color:${col}">${place}</b> ${isleEsc(e.name)}</span><span>${isleFmt(e.t)}</span></div>`;
+  });
+  if (isleBoard._h !== h) { isleBoard.innerHTML = h; isleBoard._h = h; }
+}
+// ---------- the page bits: scoreboard panel, name box, and the island buttons in the game menu ----------
+const isleCss = document.createElement('style');
+isleCss.textContent = '#isleBoard { position: fixed; right: calc(12px + env(safe-area-inset-right, 0px)); top: calc(12px + env(safe-area-inset-top, 0px)); width: 250px; padding: 10px 12px 12px; font-size: 18px; line-height: 1.15; z-index: 3; }'
+  + '#isleBoard h2 { margin: 0 0 6px; font: 700 13px/1.2 var(--display); letter-spacing: .06em; color: var(--gold); text-align: center; }'
+  + '#isleBoard .row { white-space: nowrap; display: flex; justify-content: space-between; gap: 8px; padding: 0 2px; }'
+  + '#isleBoard .row.note { white-space: normal; color: var(--ink-dim); }'
+  + '#isleBoard .row span:last-child { color: var(--ink-dim); font-variant-numeric: tabular-nums; }'
+  + '#isleBoard .big { font: 700 22px/1.3 var(--display); text-align: center; margin: 0 0 4px; color: var(--ink); }'
+  + '#isleBoard hr { border: 0; height: 2px; background: var(--edge-hi); margin: 8px 0; }'
+  + '@media (max-width: 700px) { #isleBoard { width: 180px; font-size: 16px; } }'
+  + '#isleName { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; background: rgba(0,0,0,.55); }'
+  + '#isleName[hidden] { display: none; }'
+  + '#isleName .card { max-width: 360px; text-align: center; }'
+  + '#isleNameIn { font: 24px var(--body); width: 100%; box-sizing: border-box; padding: 8px 10px; margin: 10px 0 12px; background: #1c1a24; color: var(--ink); border: 2px solid var(--edge-hi); }'
+  + '#isleMenu h2 { margin-top: 14px; }';
+document.head.appendChild(isleCss);
+const isleBoard = document.createElement('aside'); isleBoard.id = 'isleBoard'; isleBoard.className = 'panel'; isleBoard.hidden = true; isleBoard.setAttribute('aria-label', 'Island scoreboard');
+document.body.appendChild(isleBoard);
+const isleNameBox = document.createElement('div'); isleNameBox.id = 'isleName'; isleNameBox.hidden = true;
+isleNameBox.innerHTML = '<div class="card" role="dialog" aria-labelledby="isleNameT"><h2 id="isleNameT">YOUR SCOREBOARD NAME</h2><p>This name shows on the top 10 for everybody. Use a nickname, not your full name.</p>'
+  + '<input id="isleNameIn" maxlength="16" autocomplete="off" spellcheck="false" placeholder="like Mike or Tim"><div class="games"><button class="btn" id="isleNameOk">SAVE</button><button class="btn alt" id="isleNameSkip">NOT NOW</button></div></div>';
+document.body.appendChild(isleNameBox);
+(function isleMenuButtons() {
+  const close = $('menuClose'); if (!close) return;
+  const wrap = document.createElement('div'); wrap.id = 'isleMenu';
+  wrap.innerHTML = '<h2>NUGGET RACE ISLANDS</h2><div class="games"></div>';
+  const list = wrap.querySelector('.games');
+  ISLE_DEFS.forEach((D, k) => {
+    const b = document.createElement('button'); b.className = 'game';
+    b.innerHTML = `<i style="background:${D.color}"></i><span>${D.short} island</span><em>about ${D.target} seconds</em>`;
+    b.addEventListener('click', () => { isleGo(k); lockMouse(); });
+    list.appendChild(b);
+  });
+  close.parentNode.insertBefore(wrap, close);
+})();
+if (location.hash.startsWith('#debug')) window.isleDbg = { go: isleGo, get I() { return ISLE; }, DEFS: ISLE_DEFS, LB: ISLE_LB, NET: ISLE_NET, path: islePath, respawn: isleRespawn, setYaw(y) { yaw = y; } };
+
 // test hook: only when the page is opened with #debug
 if (location.hash.startsWith('#debug')) window.cbg = { openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
 
@@ -9353,11 +9697,11 @@ function frameInner(now) {
   }
   if (lobby) {
     E.dog_step(dt); dogGravity(dt); fetchStep(dt); herdStep(dt);
-    if (ret > 0 && playing) startJoin(ret - 1);
-    if (ret === -1) say('You fell off the island! Back to spawn.');
-    if (playing) { raceStep(dt); skyStep(); boneStep(); }
+    if (ret > 0 && playing && !ISLE) startJoin(ret - 1);
+    if (ret === -1) { if (ISLE) isleRespawn(); else say('You fell off the island! Back to spawn.'); }
+    if (playing) { if (ISLE) isleStep(dt); else { raceStep(dt); skyStep(); boneStep(); } }
     trickStep(dt);
-    if (playing && !joining && !E.is_riding()) { const px = E.player_x(), pz = E.player_z(), py = E.player_y(); if (px > 42.7 && px < 43.3 && pz > 24 && pz < 26 && py < 19) startJoin(4); if (px > 20.7 && px < 21.3 && pz > 23 && pz < 26 && py < 21) startJoin(5); }
+    if (playing && !joining && !ISLE && !E.is_riding()) { const px = E.player_x(), pz = E.player_z(), py = E.player_y(); if (px > 42.7 && px < 43.3 && pz > 24 && pz < 26 && py < 19) startJoin(4); if (px > 20.7 && px < 21.3 && pz > 23 && pz < 26 && py < 21) startJoin(5); }
   } else if (G && !G.over && playing && !blocked) {
     const game = GAMES[scene];
     game.update(dt, ret);
@@ -9500,9 +9844,9 @@ function frameInner(now) {
     signs.push({ el, sx, sy, dist });
   };
   const signs = [];
-  PORTALS.forEach((p, i) => place(portalLabels[i], p.pos, 48));
-  place(trackLabel, [32, 23.9, 6], 60);
-  skyIslands.forEach((isl, i) => place(skyLabels[i], [isl.x, SKY_TOP + 7.2, isl.z], 44));
+  PORTALS.forEach((p, i) => place(portalLabels[i], p.pos, ISLE ? 0 : 48));   // on a race island only its start sign shows
+  place(trackLabel, ISLE ? ISLE.label : [32, 23.9, 6], 60);
+  skyIslands.forEach((isl, i) => place(skyLabels[i], [isl.x, SKY_TOP + 7.2, isl.z], ISLE ? 0 : 44));
   place(dogLabel, dogState ? [dogState.x, dogState.y + 1.35, dogState.z] : [0, -99, 0], riding ? 0 : 22);
   // signs never pile up: the closest one wins, signs behind it (or under the scoreboard) hide
   if (signs.length > 1) {
@@ -9538,7 +9882,7 @@ function frameInner(now) {
     $('skycount').textContent = skyProg.found.size + ' of 4';
     $('ridebar').hidden = !riding || !playing;
     if (riding) {
-      const t = race.on ? 'LAP ' + fmtTime(race.t) : 'RIDE THROUGH THE ARCH TO RACE';
+      const t = ISLE ? (ISLE.state === 'race' ? `LAP ${Math.min(ISLE.D.laps, ISLE.laps + 1)} OF ${ISLE.D.laps}` : ISLE.state === 'done' ? 'FINISHED!' : 'GET READY') : race.on ? 'LAP ' + fmtTime(race.t) : 'RIDE THROUGH THE ARCH TO RACE';
       $('ridebar').textContent = dn(canFly() ? `${t} · FLY ${flyMeter()} · F HOP OFF` : `${t} · RIGHT-CLICK TURBO · F HOP OFF`);
     }
     const near = !riding && E.dog_distance() < 3.5 && playing;
