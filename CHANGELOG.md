@@ -18,3 +18,14 @@ Shared classroom starter: fixed-size world, first-person controls, block buildin
 - Each island has a countdown, a lap counter, a target time (beat it for a star and extra golden bones), and you pop back onto the road if you fall off.
 - Each island has a **top 10 scoreboard**. When the page runs as a Claude artifact with the `db` capability, it's shared by everybody (collections `isle_easy`, `isle_medium`, `isle_hard`, one document per player id: `{ name, t, at }`). Without it, the scoreboard is kept on that computer.
 - Press 4, 5, 6 on an island to switch islands, B to go back to the lobby.
+
+## Big SMP update (oceans, fishing, boats, The End)
+
+- `lobby/index.html`: everything from the live Glocinshmeel io artifact (v76 to v103), merged with Nugget Race Islands above.
+- **Oceans** around every wild island: sandy beaches, a seafloor, and an endless sea past the map edge.
+- **Fishing** like Minecraft: craft a rod (3 planks + 1 feather), cast into water, and reel in fast when the bobber gets pulled under. You can catch cod, salmon, tropical fish, pufferfish (poisonous!) and a rare golden fish, plus junk and treasure. Raw fish cook in the furnace and sell in the shop.
+- **Boats** (5 planks at a crafting table): put one in the water, press F to row, and row off the map edge to sail to the next island.
+- **Endermen**: calm until you look them in the eyes. They teleport, hate water, and drop ender pearls. Ender pearls can be thrown to teleport.
+- **Eyes of Ender** (ender pearl + blaze powder) fly toward the **stronghold** under Dragon Rock, which has a 12-frame end portal.
+- **The End**: an end stone island with obsidian pillars, end crystals and the **Ender Dragon** boss (swoops, fireballs, dragon's breath). Beat it for the dragon egg, coins and XP, then take the exit portal home.
+- Also since v76: Sound 2.0, Pigeon Panic, Minecraft-style water and lava, a gift mailbox, a Nether upgrade (biomes, ghasts, piglins, hoglins, magma cubes), Cryzen-style guns with real reloading, a Minecraft-style inventory, and pretend video ads for bonus rewards.
