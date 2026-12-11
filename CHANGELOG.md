@@ -29,3 +29,18 @@ Shared classroom starter: fixed-size world, first-person controls, block buildin
 - **Eyes of Ender** (ender pearl + blaze powder) fly toward the **stronghold** under Dragon Rock, which has a 12-frame end portal.
 - **The End**: an end stone island with obsidian pillars, end crystals and the **Ender Dragon** boss (swoops, fireballs, dragon's breath). Beat it for the dragon egg, coins and XP, then take the exit portal home.
 - Also since v76: Sound 2.0, Pigeon Panic, Minecraft-style water and lava, a gift mailbox, a Nether upgrade (biomes, ghasts, piglins, hoglins, magma cubes), Cryzen-style guns with real reloading, a Minecraft-style inventory, and pretend video ads for bonus rewards.
+
+## Backpack fix, hard strongholds, ninja katana, detailed blocky characters, poop blocks, new looks
+
+- `lobby/index.html`:
+  - **Backpack fix**: stacks past the first 36 slots no longer duplicate, and only keepable items go in the hotbar.
+  - **Hard strongholds**: a twisty maze with 9 rooms (library, prison with an iron-bar cage, loot chests), silverfish, infested stone bricks and a silverfish spawner.
+  - **Ninja katana**: right-click to draw it over your shoulder, left-click to slash.
+  - **Detailed blocky characters**: players, animals and monsters get pixel-skin shading, outlines and lots of small 3D parts (pockets, laces, stitching, flies on zombies), plus breathing, head turns and hit squash.
+  - **Poop block 💩**: swirly brown block with corn bits. Anything walking on it slows down and goes PFFFT. Craft 4 from 3 dirt + 1 wheat, or pick it from the new "Fun & fancy" palette in build mode.
+  - **New looks** in the Nugget shop: Master chef (spatula + frying pan, right-click flips the egg), Baseball star and Royal knight (plate armor, plume, cape, longsword, right-click to block with the shield).
+  - **Baseball star**: black + gold uniform, batting helmet, gold chain, 20% bigger, a glossy mahogany bat. Right-click for a batting stance (bat waggle + leg tap), left-click for a pro swing (stride + hip turn). Press **Y** to toss a ball up and smack it (CRACK + sparks), **U** to flip the bat and catch it. Works in the lobby too (when you're not riding Nugget). Nugget keeps **T** (trick) and **X** (Super Bark).
+  - **Master chef tricks**: the pan sizzles with steam, right-click for a FIRE flare + egg flip, **Y** flips a pancake way up and catches it, **U** juggles three chef knives.
+  - **Royal knight glow-up**: shinier armor with gold rivets and trim, a 5-piece royal cape that flows back when you run, a ruby sword, a bigger plume, and **U** for a sword spin + salute.
+  - **Heads + chins**: heads nod from the neck and tilt about half as far, so faces don't sink into collars looking down or show a giant chin looking up. The Chef, Baseball star and Classic kid got a round chin with a dimple.
+  - **Upgraded mobs**: piglins, hoglins, blazes, ghasts and the Ender Dragon are much more detailed.
