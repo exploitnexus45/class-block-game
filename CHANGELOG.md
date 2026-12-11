@@ -40,4 +40,6 @@ Shared classroom starter: fixed-size world, first-person controls, block buildin
   - **Poop block 💩**: swirly brown block with corn bits. Anything walking on it slows down and goes PFFFT. Craft 4 from 3 dirt + 1 wheat, or pick it from the new "Fun & fancy" palette in build mode.
   - **New looks** in the Nugget shop: Master chef (spatula + frying pan, right-click flips the egg), Baseball star and Royal knight (plate armor, plume, cape, longsword, right-click to block with the shield).
   - **Baseball star**: black + gold uniform, batting helmet, gold chain, 20% bigger, a glossy mahogany bat. Right-click for a batting stance (bat waggle + leg tap), left-click for a pro swing (stride + hip turn). Press **Y** to toss a ball up and smack it (CRACK + sparks), **U** to flip the bat and catch it. Works in the lobby too (when you're not riding Nugget). Nugget keeps **T** (trick) and **X** (Super Bark).
+  - **Master chef tricks**: the pan sizzles with steam, right-click for a FIRE flare + egg flip, **Y** flips a pancake way up and catches it, **U** juggles three chef knives.
+  - **Royal knight glow-up**: shinier armor with gold rivets and trim, a 5-piece royal cape that flows back when you run, a ruby sword, a bigger plume, and **U** for a sword spin + salute.
   - **Upgraded mobs**: piglins, hoglins, blazes, ghasts and the Ender Dragon are much more detailed.

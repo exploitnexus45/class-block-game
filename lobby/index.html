@@ -8395,6 +8395,8 @@ const REC = {
   crack(t) { noise(t, 0.04, 5000, 1.0, null, 'highpass'); tone(t, 2200, 900, 0.05, 0.3, 'square'); noise(t + 0.01, 0.3, 1600, 0.45); tone(t, 320, 110, 0.12, 0.45, 'sine'); },
   whoosh(t) { noise(t, 0.22, 900, 0.3, null, 'bandpass', 1.5); noise(t + 0.05, 0.15, 1800, 0.15); },
   toss(t) { noise(t, 0.1, 2400, 0.12); tone(t, 500, 900, 0.06, 0.04, 'sine'); },
+  ting(t) { tone(t, 3200, 3100, 0.12, 0.035, 'sine'); tone(t, 4700, 4600, 0.08, 0.015, 'sine'); },
+  sizzle(t) { noise(t, 1.2, 5000, 0.22, null, 'highpass'); for (let i = 0; i < 10; i++) noise(t + Math.random() * 1.1, 0.03, 3500 + Math.random() * 3000, 0.1); },
   batCatch(t) { noise(t, 0.05, 1100, 0.55); tone(t, 260, 150, 0.06, 0.3, 'sine'); },
   katana(t) { noise(t, 0.35, 6000, 0.25, null, 'highpass'); tone(t, 2600, 3400, 0.5, 0.06, 'triangle'); tone(t + 0.01, 5200, 4800, 0.4, 0.03, 'sine'); },
   tp(t) { tone(t, 180, 900, 0.22, 0.12, 'sine'); tone(t + 0.03, 260, 1400, 0.18, 0.05, 'triangle'); noise(t, 0.25, 2600, 0.08); },
@@ -12532,9 +12534,9 @@ const LOOKS = [
   { id: 'classic', name: 'Classic kid', price: 0, desc: 'The original red cap and green shirt' },
   { id: 'ninja', name: 'Shadow ninja', price: 3000000, desc: 'Silent black gi, red sash, katana and throwing stars' },
   { id: 'astronaut', name: 'Astronaut', price: 5000000, desc: 'Full space suit, gold visor and a life-support backpack' },
-  { id: 'chef', name: 'Master chef', price: 750000, desc: 'Puffy hat, curly mustache, spatula and a pan (right-click to flip the egg!)' },
+  { id: 'chef', name: 'Master chef', price: 750000, desc: 'Sizzling pan (right-click: FIRE flare + egg flip), Y: pancake flip, U: knife juggling' },
   { id: 'baseball', name: 'Baseball star', price: 1500000, desc: 'Black + gold, mahogany bat. Right-click: stance, left-click: SWING, Y: toss a ball up and smack it, U: bat flip trick' },
-  { id: 'knight', name: 'Royal knight', price: 4000000, desc: 'Plate armor, red plume, flowing cape, longsword and a shield (right-click: block)' },
+  { id: 'knight', name: 'Royal knight', price: 4000000, desc: 'Shiny plate armor, flowing royal cape, longsword + shield (right-click: block, U: sword spin + salute)' },
 ];
 let MY_LOOK = store.get('look') || 'veteran';
 const LOOKS_OWNED = new Set(store.get('looksOwned') || []);
@@ -12854,7 +12856,7 @@ function faceBits(box, hy, c) {
 }
 // ---------- CHEF ----------
 function drawChef(V, I, o, yaw, sw, riding, aim, t) {
-  const { box, seg } = rig(V, I, o, yaw);
+  const { box, seg, W } = rig(V, I, o, yaw);
   const WH = [0.97, 0.97, 0.95], WH2 = [0.87, 0.87, 0.85], WH3 = [0.74, 0.74, 0.73], BLK = [0.12, 0.12, 0.14], CHK = [0.88, 0.88, 0.86], SKIN = [0.94, 0.76, 0.6], SKD = [0.84, 0.63, 0.48];
   const RED = [0.84, 0.16, 0.15], REDD = [0.6, 0.1, 0.1], WOOD = [0.66, 0.45, 0.24], STEEL = [0.8, 0.82, 0.86], MUST = [0.13, 0.07, 0.03], HAIR = [0.32, 0.2, 0.1], CLOG = [0.14, 0.14, 0.16];
   const ty = riding ? 0.09 : 0;
@@ -12892,26 +12894,53 @@ function drawChef(V, I, o, yaw, sw, riding, aim, t) {
   box([0, 0.8 + ty, 0], [0.262, 0.02, 0.142], WH2);
   for (const s of [1, -1]) box([s * 0.05, 0.8 + ty, -0.155], [0.045, 0.03, 0.012], WH); box([0, 0.8 + ty, -0.158], [0.015, 0.02, 0.015], WH2);
   for (const s of [1, -1]) box([s * 0.03, 0.7 + ty, -0.15], [0.012, 0.08, 0.004], WH);
-  // arms: rolled-up white sleeves. right hand: spatula. left hand: frying pan with an egg (right-click to flip it!)
-  const swing = swingT > 0 ? Math.sin(swingT * 14) * 0.5 : 0, flip = Math.max(0, Math.sin(t * 5));
+  // arms: rolled-up white sleeves. right hand: spatula. left hand: a sizzling frying pan with an egg (right-click: fire flare + egg flip)
+  // Y = flip a pancake way up and catch it in the pan, U = juggle three chef knives
+  const swing = swingT > 0 ? Math.sin(swingT * 14) * 0.5 : 0, flip = Math.max(0, Math.sin(t * 5)), me = !!RND.myLook;
+  const jug = me && CH.jug >= 0 ? CH.jug : -1, pf = me && CH.flip >= 0 ? CH.flip : -1, busy = jug >= 0, front = aim || pf >= 0, jT = jug * 3.2;
   const hands = {};
   for (const s of [1, -1]) {
-    const fw = riding ? 0.22 : aim ? 0.38 : -sw * s * 0.3 + (s === 1 ? swing * 0.6 : 0);
-    const sh = [s * 0.35, tY + 0.24, 0], el = [s * 0.37, tY + 0.0, fw * 0.5], hand = aim ? [s * 0.2, tY + 0.02, 0.42] : [s * 0.37, tY - 0.24, fw];
+    const fw = riding ? 0.22 : front || busy ? 0.38 : -sw * s * 0.3 + (s === 1 ? swing * 0.6 : 0);
+    const hand = busy ? [s * 0.22, tY - 0.02 + 0.05 * Math.sin(jT * 0.9 * Math.PI * 4 + (s > 0 ? 0 : Math.PI)), 0.4] : front ? [s * 0.2, tY + 0.02, 0.42] : [s * 0.37, tY - 0.24, fw];
+    const sh = [s * 0.35, tY + 0.24, 0], el = [s * 0.37, tY + 0.0, (fw + hand[2]) * 0.45];
     box(sh, [0.11, 0.09, 0.11], WH); seg(sh, el, 0.1, 0.1, WH); seg(el, lerp3(el, hand, 0.6), 0.095, 0.095, WH);
     seg(lerp3(el, hand, 0.55), lerp3(el, hand, 0.75), 0.108, 0.108, WH2);   // rolled cuff
     seg(lerp3(el, hand, 0.75), hand, 0.075, 0.075, SKIN);                    // forearm
     box(hand, [0.06, 0.055, 0.06], SKIN); box([hand[0] - s * 0.05, hand[1] + 0.02, hand[2] + 0.04], [0.02, 0.03, 0.02], SKD);
     hands[s] = hand;
   }
-  { const h = hands[1], tip = aim ? [h[0] - 0.12, h[1] + 0.12 + flip * 0.1, h[2] + 0.26] : [h[0] + 0.02, h[1] - 0.28, h[2] + 0.1];
-    seg(h, lerp3(h, tip, 0.7), 0.014, 0.014, WOOD); seg(lerp3(h, tip, 0.68), tip, 0.05, 0.006, STEEL);
-    for (let k = 0; k < 3; k++) seg(lerp3(h, tip, 0.74 + k * 0.08), lerp3(h, tip, 0.76 + k * 0.08), 0.035, 0.008, [0.55, 0.56, 0.6]); }   // spatula slots
-  { const h = hands[-1], c = aim ? [h[0] + 0.02, h[1] - 0.01, h[2] + 0.24] : [h[0] - 0.04, h[1] - 0.02, h[2] + 0.24];
-    seg(h, [c[0], c[1], c[2] - 0.13], 0.018, 0.014, BLK);
-    box(c, [0.13, 0.015, 0.13], BLK); for (const [dx, dz, w, d] of [[0, 0.13, 0.13, 0.01], [0, -0.13, 0.13, 0.01], [0.13, 0, 0.01, 0.13], [-0.13, 0, 0.01, 0.13]]) box([c[0] + dx, c[1] + 0.025, c[2] + dz], [w, 0.025, d], [0.2, 0.2, 0.22]);
-    const ey = c[1] + 0.02 + (aim ? flip * 0.18 : 0);
-    box([c[0] + 0.01, ey, c[2]], [0.075, 0.008, 0.065], WH); box([c[0] + 0.02, ey + 0.012, c[2] - 0.005], [0.028, 0.012, 0.028], [1, 0.74, 0.08]); box([c[0] + 0.012, ey + 0.022, c[2] - 0.012], [0.008, 0.004, 0.008], [1, 0.95, 0.6]); }
+  if (busy) {   // three spinning chef knives in a juggling cascade
+    for (let i = 0; i < 3; i++) {
+      const ph = (jT * 0.9 + i / 3) % 1, a = ph * Math.PI * 2, s2 = Math.sin(a), c = [0.26 * Math.cos(a), tY + 0.02 + (s2 > 0 ? 0.62 * s2 : 0.04 * s2), 0.44 + i * 0.03];
+      const r = ph * Math.PI * 4, d = [Math.cos(r), Math.sin(r), 0], at = (k) => [c[0] + d[0] * k, c[1] + d[1] * k, c[2]];
+      seg(at(0), at(0.21), 0.005, 0.036, STEEL); seg(at(0.03), at(0.2), 0.006, 0.008, [0.95, 0.97, 1], 3);   // blade + shiny edge
+      box(at(0), [0.016, 0.016, 0.016], STEEL); seg(at(-0.12), at(0), 0.016, 0.022, BLK);
+      for (const k of [-0.095, -0.04]) box(at(k), [0.008, 0.008, 0.018], [0.9, 0.75, 0.3]);   // rivets
+    }
+  } else {
+    { const h = hands[1], tip = front ? [h[0] - 0.12, h[1] + 0.12 + flip * 0.1, h[2] + 0.26] : [h[0] + 0.02, h[1] - 0.28, h[2] + 0.1];
+      seg(h, lerp3(h, tip, 0.7), 0.014, 0.014, WOOD); seg(lerp3(h, tip, 0.68), tip, 0.05, 0.006, STEEL);
+      for (let k = 0; k < 3; k++) seg(lerp3(h, tip, 0.74 + k * 0.08), lerp3(h, tip, 0.76 + k * 0.08), 0.035, 0.008, [0.55, 0.56, 0.6]); }   // spatula slots
+    { const h = hands[-1], lift = pf >= 0 && pf < 0.12 ? Math.sin(pf / 0.12 * Math.PI) * 0.07 : 0, c = front ? [h[0] + 0.02, h[1] - 0.01 + lift, h[2] + 0.24] : [h[0] - 0.04, h[1] - 0.02, h[2] + 0.24];
+      seg(h, [c[0], c[1], c[2] - 0.13], 0.018, 0.014, BLK);
+      box(c, [0.13, 0.015, 0.13], BLK); for (const [dx, dz, w, d] of [[0, 0.13, 0.13, 0.01], [0, -0.13, 0.13, 0.01], [0.13, 0, 0.01, 0.13], [-0.13, 0, 0.01, 0.13]]) box([c[0] + dx, c[1] + 0.025, c[2] + dz], [w, 0.025, d], [0.2, 0.2, 0.22]);
+      if (pf >= 0) {   // the pancake: shoots up, does two flips, lands back in the pan
+        const u = Math.max(0, Math.min(1, (pf - 0.06) / 0.84)), py = c[1] + 0.03 + 4 * u * (1 - u) * 0.95, ra = u * Math.PI * 4, v = [0, Math.sin(ra), Math.cos(ra)];
+        const pc = [c[0], py, c[2]];
+        seg([pc[0], pc[1] - v[1] * 0.1, pc[2] - v[2] * 0.1], [pc[0], pc[1] + v[1] * 0.1, pc[2] + v[2] * 0.1], 0.1, 0.012, [0.93, 0.72, 0.36]);
+        seg([pc[0], pc[1] - v[1] * 0.06, pc[2] - v[2] * 0.06], [pc[0], pc[1] + v[1] * 0.06, pc[2] + v[2] * 0.06], 0.065, 0.015, [0.74, 0.48, 0.2]);
+      } else {
+        const ey = c[1] + 0.02 + (aim ? flip * 0.18 : 0);
+        box([c[0] + 0.01, ey, c[2]], [0.075, 0.008, 0.065], WH); box([c[0] + 0.02, ey + 0.012, c[2] - 0.005], [0.028, 0.012, 0.028], [1, 0.74, 0.08]); box([c[0] + 0.012, ey + 0.022, c[2] - 0.012], [0.008, 0.004, 0.008], [1, 0.95, 0.6]);
+      }
+      // sizzle: steam always, and a big fire flare under the pan on right-click
+      if (Math.random() < 0.06 && FX.length < 260) { const q = W([c[0] + (Math.random() - 0.5) * 0.15, c[1] + 0.06, c[2] + (Math.random() - 0.5) * 0.15]); FX.push({ x: q[0], y: q[1], z: q[2], vx: (Math.random() - 0.5) * 0.2, vy: 0.7, vz: (Math.random() - 0.5) * 0.2, t: 0, life: 1.1, col: [0.92, 0.92, 0.95], s: 0.05 }); }
+      if (aim) {
+        for (let k = 0; k < 5; k++) { const fl = 0.03 + Math.abs(Math.sin(t * 9 + k * 1.9)) * 0.06; box([c[0] - 0.1 + k * 0.05, c[1] - 0.03 - fl, c[2] + Math.sin(k * 2.3) * 0.07], [0.022, fl, 0.022], k % 2 ? [1, 0.55, 0.1] : [1, 0.85, 0.25], 3); }
+        if (Math.random() < 0.45 && FX.length < 270) { const q = W([c[0] + (Math.random() - 0.5) * 0.25, c[1] + 0.05, c[2] + (Math.random() - 0.5) * 0.25]); FX.push({ x: q[0], y: q[1], z: q[2], vx: 0, vy: 1.8 + Math.random(), vz: 0, t: 0, life: 0.45, col: Math.random() < 0.5 ? [1, 0.6, 0.12] : [1, 0.9, 0.35], s: 0.05 }); }
+      }
+    }
+  }
   // head: rosy cheeks, a curly mustache and the tall puffy chef's hat
   const hy = 1.7 + ty;
   faceBits(box, hy, { skin: SKIN, skd: SKD, brow: HAIR });
@@ -13052,7 +13081,7 @@ function drawBaseball(V, I, o, yaw, sw, riding, aim, t) {
 
 // ---------- KNIGHT ----------
 function drawKnight(V, I, o, yaw, sw, riding, aim, t) {
-  const { box, seg } = rig(V, I, o, yaw);
+  const { box, seg, W } = rig(V, I, o, yaw);
   const ST = [0.72, 0.74, 0.79], STD = [0.5, 0.52, 0.58], STL = [0.9, 0.92, 0.96], MAIL = [0.46, 0.47, 0.52], MAILD = [0.3, 0.31, 0.35];
   const BLUE = [0.16, 0.26, 0.64], BLUED = [0.1, 0.16, 0.42], GOLD = [0.94, 0.76, 0.26], RED = [0.76, 0.1, 0.12], REDD = [0.52, 0.06, 0.08], LEATH = [0.42, 0.26, 0.14], DARK = [0.05, 0.05, 0.07];
   const ty = riding ? 0.09 : 0;
@@ -13087,33 +13116,46 @@ function drawKnight(V, I, o, yaw, sw, riding, aim, t) {
     for (const rz of [-0.1, 0, 0.1]) box([s * 0.36, tY + 0.352, rz], [0.01, 0.004, 0.01], GOLD);
     box([s * 0.26, tY + 0.38, 0], [0.012, 0.04, 0.13], STL);   // neck guard ridge
   }
-  // the cape: flows behind you and flaps more when you run
-  const flap = Math.sin(t * 3) * 0.03, run = Math.abs(sw);
-  box([0, tY + 0.12, -0.16], [0.25, 0.2, 0.012], RED);
-  for (const s of [1, -1]) box([s * 0.2, tY + 0.33, -0.05], [0.04, 0.03, 0.1], GOLD);   // clasps
-  seg([0, tY - 0.06, -0.165], [0, 0.22 + ty, -0.2 - run * 0.35 + flap], 0.25, 0.012, RED);
-  seg([0, tY - 0.06, -0.18], [0, 0.22 + ty, -0.215 - run * 0.35 + flap], 0.18, 0.006, REDD);
-  seg([0.0, 0.25 + ty, -0.2 - run * 0.35 + flap], [0, 0.2 + ty, -0.21 - run * 0.38 + flap], 0.255, 0.014, GOLD);
+  // the cape: 5 flowing pieces that billow back when you run and ripple in the wind, dark lining, gold trim, gold clasps + chain
+  const run = Math.abs(sw);
+  box([0, tY + 0.14, -0.16], [0.25, 0.19, 0.012], RED); box([0, tY + 0.14, -0.148], [0.23, 0.17, 0.003], REDD);
+  for (const s of [1, -1]) { box([s * 0.2, tY + 0.33, -0.05], [0.045, 0.035, 0.1], GOLD); box([s * 0.2, tY + 0.33, 0.052], [0.022, 0.022, 0.006], [0.2, 0.5, 1], 3); }   // clasps with sapphires
+  for (let k = 0; k < 7; k++) box([-0.18 + k * 0.06, tY + 0.3 - Math.sin(k / 6 * Math.PI) * 0.05, 0.15], [0.016, 0.01, 0.006], GOLD);   // clasp chain across the chest
+  { let p0 = [0, tY - 0.05, -0.168], ang = 0.06 + run * 0.35;
+    for (let k = 0; k < 5; k++) {
+      ang += 0.05 + run * 0.12 + Math.sin(t * 3 + k * 0.9) * 0.05 * (k + 1) * (0.6 + run);
+      const L = 0.2, p1 = [Math.sin(t * 2 + k) * 0.012 * k, p0[1] - Math.cos(ang) * L, p0[2] - Math.sin(ang) * L], w = 0.25 + k * 0.012;
+      seg(p0, p1, w, 0.012, RED); seg([p0[0], p0[1], p0[2] + 0.013], [p1[0], p1[1], p1[2] + 0.013], w - 0.02, 0.003, REDD);   // outside + lining
+      for (const sx of [1, -1]) seg([p0[0] + sx * w, p0[1], p0[2]], [p1[0] + sx * w, p1[1], p1[2]], 0.012, 0.014, GOLD);   // gold edge trim
+      if (k === 2) seg([p0[0], p0[1], p0[2] - 0.013], [p1[0], p1[1], p1[2] - 0.013], 0.06, 0.003, GOLD);   // a little gold crest on the back
+      p0 = p1;
+    }
+    seg(p0, [p0[0], p0[1] - 0.025, p0[2] - 0.01], 0.32, 0.016, GOLD); }   // gold hem
   // arms: steel plates, elbow cops, gauntlets. right: longsword. left: heater shield (right-click: block!)
-  const swing = swingT > 0 ? Math.abs(Math.sin(swingT * 14)) : 0, hands = {};
+  const me = !!RND.myLook, spin = me && KN.spin >= 0 ? KN.spin : -1, swing = spin >= 0 ? 0 : swingT > 0 ? Math.abs(Math.sin(swingT * 14)) : 0, hands = {};
   for (const s of [1, -1]) {
     const fw = riding ? 0.22 : -sw * s * 0.3;
     const sh = [s * 0.37, tY + 0.2, 0];
     let hand = [s * 0.38, tY - 0.22, fw + (s === 1 ? 0.12 : 0)];
     if (s === -1 && aim) hand = [-0.1, tY + 0.05, 0.36];
     if (s === 1 && swing) hand = lerp3(hand, [0.22, tY + 0.05, 0.36], swing);
+    if (s === 1 && spin >= 0) hand = spin < 0.62 ? [0.46, tY + 0.02, 0.26] : lerp3([0.46, tY + 0.02, 0.26], [0.06, tY + 0.1, 0.3], Math.min(1, (spin - 0.62) / 0.12));
     const el = [s * 0.39, tY - 0.02, (fw + hand[2]) * 0.45];
     seg(sh, el, 0.105, 0.105, ST); box(el, [0.115, 0.05, 0.115], STL); box([el[0] + s * 0.1, el[1], el[2]], [0.02, 0.06, 0.06], STD);
     seg(el, hand, 0.095, 0.095, ST); seg(lerp3(el, hand, 0.3), lerp3(el, hand, 0.33), 0.1, 0.1, STD);
     box(hand, [0.07, 0.065, 0.07], STD); for (let k = 0; k < 3; k++) box([hand[0], hand[1] - 0.05 + k * 0.035, hand[2] + 0.072], [0.06, 0.01, 0.004], STL);
     hands[s] = hand;
   }
-  { const h = hands[1], d = norm3(lerp3([0.05, 0.45, 0.9], [-0.55, -0.55, 0.65], swing)), at = (k) => [h[0] + d[0] * k, h[1] + d[1] * k, h[2] + d[2] * k];
+  { const sa = spin >= 0 && spin < 0.62 ? (spin / 0.62) * (spin / 0.62) * (3 - 2 * spin / 0.62) * Math.PI * 6 : 0;
+    const dRaw = spin >= 0.62 ? [0, 1, 0.06] : spin >= 0 ? [Math.sin(sa) * 0.95, Math.cos(sa) * 0.95, 0.3] : lerp3([0.05, 0.45, 0.9], [-0.55, -0.55, 0.65], swing);
+    const h = hands[1], d = norm3(dRaw), at = (k) => [h[0] + d[0] * k, h[1] + d[1] * k, h[2] + d[2] * k];
+    box(at(-0.15), [0.016, 0.016, 0.016], [0.95, 0.15, 0.2], 3);   // ruby in the pommel
     box(at(-0.13), [0.03, 0.03, 0.03], GOLD); seg(at(-0.12), at(0.0), 0.022, 0.022, LEATH);
     box(at(0.02), [0.11, 0.022, 0.025], GOLD); box([at(0.02)[0] + 0.1, at(0.02)[1], at(0.02)[2]], [0.02, 0.03, 0.03], GOLD); box([at(0.02)[0] - 0.1, at(0.02)[1], at(0.02)[2]], [0.02, 0.03, 0.03], GOLD);
     seg(at(0.03), at(0.78), 0.034, 0.008, STL); seg(at(0.05), at(0.62), 0.008, 0.011, STD);
     seg(at(0.78), at(0.88), 0.016, 0.007, STL);
-    if (swing > 0.4) for (let k = 0; k < 3; k++) seg(at(0.3 + k * 0.2), at(0.38 + k * 0.2), 0.05, 0.002, [1, 1, 1], 3); }
+    if (swing > 0.4 || (spin >= 0 && spin < 0.62)) for (let k = 0; k < 3; k++) seg(at(0.3 + k * 0.2), at(0.38 + k * 0.2), 0.05, 0.002, [1, 1, 1], 3);
+    if (spin >= 0.62 && Math.random() < 0.3 && FX.length < 270) { const q = W(at(0.5 + Math.random() * 0.35)); FX.push({ x: q[0], y: q[1], z: q[2], vx: 0, vy: 0.3, vz: 0, t: 0, life: 0.4, col: [1, 1, 1], s: 0.03 }); } }   // salute sparkle
   { const h = hands[-1], front = !!aim;
     const c = front ? [h[0], h[1] + 0.05, h[2] + 0.07] : [h[0] - 0.08, h[1] + 0.12, h[2] + 0.02];
     const U = front ? [1, 0, 0] : [0, 0, 1], N = front ? [0, 0, 1] : [-1, 0, 0];
@@ -13125,6 +13167,15 @@ function drawKnight(V, I, o, yaw, sw, riding, aim, t) {
     sb(0, 0.09, 0.03, 0.035, 0.035, 0.008, GOLD); sb(0, 0.09, 0.036, 0.016, 0.016, 0.006, STL);
     for (const du of [-0.14, 0.14]) sb(du, 0.2, 0.022, 0.01, 0.01, 0.004, GOLD);
     sb(0, -0.05, 0.023, 0.08, 0.004, 0.002, BLUED); }
+  // extra shine: polished highlights on every plate, engraved gold trim on the breastplate, a belt pouch, gauntlet cuffs
+  for (const s of [1, -1]) {
+    box([s * 0.2, tY + 0.2, 0.141], [0.02, 0.1, 0.002], STL); box([s * 0.258, tY + 0.1, 0.06], [0.003, 0.18, 0.02], STL);
+    box([s * 0.36, tY + 0.352, 0.05], [0.07, 0.003, 0.03], STL); box([s * 0.36, tY + 0.3, 0.147], [0.11, 0.004, 0.003], GOLD);
+    box([s * 0.12, 0.27, 0.113 + (sw * s * 0.25)], [0.04, 0.1, 0.002], STL);
+    for (let k = 0; k < 4; k++) box([s * 0.36 + (k - 1.5) * 0.06, tY + 0.248, 0.141], [0.008, 0.008, 0.004], GOLD);   // pauldron rivets
+  }
+  box([0, tY + 0.32, 0.141], [0.17, 0.006, 0.003], GOLD); box([0, tY - 0.2, 0.146], [0.17, 0.005, 0.003], GOLD);
+  box([0.2, tY - 0.3, 0.11], [0.05, 0.05, 0.035], LEATH); box([0.2, tY - 0.27, 0.146], [0.03, 0.012, 0.004], GOLD);   // belt pouch
   // the helmet: visor slit with a little glint, breathing holes, a crest ridge, a gold band and a red plume
   const hy = 1.7 + ty;
   box([0, hy - 0.27, 0], [0.13, 0.04, 0.13], MAIL);
@@ -13138,27 +13189,40 @@ function drawKnight(V, I, o, yaw, sw, riding, aim, t) {
   for (const s of [1, -1]) { box([s * 0.253, hy, 0], [0.004, 0.2, 0.2], STD); box([s * 0.258, hy + 0.04, 0.0], [0.006, 0.03, 0.03], GOLD); }
   box([0, hy - 0.22, 0], [0.256, 0.022, 0.256], GOLD);
   const pw = Math.sin(t * 2.5) * 0.01;
-  for (let k = 0; k < 6; k++) box([0, hy + 0.33 + k * 0.035 - k * k * 0.006, -0.03 - k * 0.045 + pw * k], [0.035 - k * 0.002, 0.04, 0.04], k % 2 ? REDD : RED);
+  for (let k = 0; k < 8; k++) { const sx = Math.sin(t * 3 + k * 0.7) * 0.006 * k; box([sx, hy + 0.33 + k * 0.034 - k * k * 0.0055, -0.03 - k * 0.042 + pw * k], [0.04 - k * 0.003, 0.042, 0.04], k % 2 ? REDD : RED);
+    if (k > 1) for (const s2 of [1, -1]) box([sx + s2 * 0.035, hy + 0.32 + k * 0.03 - k * k * 0.0055, -0.04 - k * 0.042 + pw * k], [0.012, 0.03, 0.03], RED); }
+  box([0, hy + 0.315, -0.02], [0.03, 0.025, 0.03], GOLD);   // plume holder
+  box([-0.12, hy + 0.15, 0.25], [0.04, 0.05, 0.002], STL); box([-0.252, hy + 0.08, 0.1], [0.002, 0.08, 0.03], STL);   // helmet shine
 }
 const NINJA = { a: 0, out: false, slash: 0 };
 // ⚾ baseball star: left-click = swing, Y = toss a ball up and smack it, U = toss the bat up and catch it
 const BB = { swing: -1, trick: -1, ball: null };
+const CH = { flip: -1, jug: -1, jn: 0, aimed: false }, KN = { spin: -1 };   // chef: Y pancake flip, U knife juggle. knight: U sword spin + salute
 function bbTrick() { if (BB.trick >= 0 || BB.swing >= 0 || rightHeld) return; BB.trick = 0; sfx('toss'); }
 function bbToss() {
   if (BB.ball && !BB.ball.hit) return;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), p = [-0.36, 1.25, 0.34];
-  BB.ball = { x: E.player_x() + p[0] * cy + p[2] * sy, y: E.player_y() + p[1], z: E.player_z() - p[0] * sy + p[2] * cy, vx: 0, vy: 5.6, vz: 0, t: 0, hit: false };
+  BB.ball = { x: E.player_x() + p[0] * cy + p[2] * sy, y: E.player_y() + p[1], z: E.player_z() - p[0] * sy + p[2] * cy, vx: 0, vy: 6, vz: 0, t: 0, hit: false };
   sfx('toss');
 }
+function lookTrickStep(dt) {
+  if (MY_LOOK !== 'chef') CH.flip = CH.jug = -1;
+  if (MY_LOOK !== 'knight') KN.spin = -1;
+  if (CH.flip >= 0) { const was = CH.flip; CH.flip += dt / 1.4; if (was < 0.9 && CH.flip >= 0.9) sfx('batCatch'); if (CH.flip >= 1) CH.flip = -1; }
+  if (CH.jug >= 0) { CH.jug += dt / 3.2; const n = Math.floor(CH.jug * 3.2 * 0.9 * 6); if (n !== CH.jn) { CH.jn = n; sfx('ting'); } if (CH.jug >= 1) { CH.jug = -1; sfx('batCatch'); } }
+  if (MY_LOOK === 'chef') { const a = rightHeld && playing; if (a && !CH.aimed) sfx('sizzle'); CH.aimed = a; }
+  if (KN.spin >= 0) { const was = KN.spin; KN.spin += dt / 1.9; if (was < 0.62 && KN.spin >= 0.62) sfx('katana'); if (KN.spin >= 1) KN.spin = -1; }
+}
 function bbStep(dt) {
+  lookTrickStep(dt);
   if (MY_LOOK !== 'baseball' || (scene === 'lobby' && E.is_riding())) { BB.swing = BB.trick = -1; BB.ball = null; return; }
-  if (BB.swing < 0 && BB.trick < 0 && mouseHeld && playing && !anyDialog() && !VEH.v) { BB.swing = 0; sfx('whoosh'); }
+  if (BB.swing < 0 && BB.trick < 0 && (mouseHeld || dragging) && playing && !anyDialog() && !VEH.v) { BB.swing = 0; sfx('whoosh'); }
   if (BB.swing >= 0) { BB.swing += dt / 0.45; if (BB.swing >= 1) BB.swing = -1; }
   if (BB.trick >= 0) { BB.trick += dt / 1.3; if (BB.trick >= 1) { BB.trick = -1; sfx('batCatch'); } }
   const b = BB.ball; if (!b) return;
-  b.t += dt; b.vy -= (b.hit ? 9 : 13) * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+  b.t += dt; b.vy -= (b.hit ? 9 : 11) * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
   const px = E.player_x(), py = E.player_y(), pz = E.player_z();
-  if (!b.hit && BB.swing >= 0.25 && BB.swing <= 0.65 && b.y - py > 0.7 && b.y - py < 2.4 && Math.hypot(b.x - px, b.z - pz) < 1.8) {
+  if (!b.hit && BB.swing >= 0.1 && BB.swing <= 0.85 && b.y - py > 0.3 && b.y - py < 3 && Math.hypot(b.x - px, b.z - pz) < 2.5) {
     b.hit = true; const sy = Math.sin(yaw), cy = Math.cos(yaw), wob = (Math.random() - 0.5) * 0.25;
     b.vx = (sy + cy * wob) * 30; b.vz = (cy - sy * wob) * 30; b.vy = 8 + Math.random() * 3;
     sfxAt('crack', b.x, b.y, b.z);
@@ -13176,9 +13240,10 @@ function drawBB(V, I) {
   pushBox(V, I, [b.x, b.y, b.z], [0.061, 0, 0], [0.004, 0.045, 0.02], RED, a, 0); pushBox(V, I, [b.x, b.y, b.z], [-0.061, 0, 0], [0.004, 0.045, 0.02], RED, a, 0);
 }
 addEventListener('keydown', (e) => {
-  if (e.repeat || (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) || MY_LOOK !== 'baseball' || !playing || anyDialog() || (scene === 'lobby' && E.is_riding())) return;
-  if (e.code === 'KeyY' && !heldGun()) bbToss();
-  if (e.code === 'KeyU') bbTrick();
+  if (e.repeat || (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) || !playing || anyDialog() || (scene === 'lobby' && E.is_riding())) return;
+  if (MY_LOOK === 'baseball') { if (e.code === 'KeyY' && !heldGun()) bbToss(); if (e.code === 'KeyU') bbTrick(); }
+  if (MY_LOOK === 'chef' && CH.flip < 0 && CH.jug < 0) { if (e.code === 'KeyY') { CH.flip = 0; sfx('toss'); } if (e.code === 'KeyU') { CH.jug = 0; CH.jn = 0; sfx('toss'); } }
+  if (MY_LOOK === 'knight' && e.code === 'KeyU' && KN.spin < 0) { KN.spin = 0; sfx('whoosh'); }
 });
 function drawMe(V, I, riding, dt) {
   const o = [E.player_x(), E.player_y(), E.player_z()], moving = E.player_speed() > 0.5 && E.player_on_ground();
