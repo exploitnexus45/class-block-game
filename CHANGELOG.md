@@ -38,5 +38,6 @@ Shared classroom starter: fixed-size world, first-person controls, block buildin
   - **Ninja katana**: right-click to draw it over your shoulder, left-click to slash.
   - **Detailed blocky characters**: players, animals and monsters get pixel-skin shading, outlines and lots of small 3D parts (pockets, laces, stitching, flies on zombies), plus breathing, head turns and hit squash.
   - **Poop block 💩**: swirly brown block with corn bits. Anything walking on it slows down and goes PFFFT. Craft 4 from 3 dirt + 1 wheat, or pick it from the new "Fun & fancy" palette in build mode.
-  - **New looks** in the Nugget shop: Master chef (spatula + frying pan, right-click flips the egg), Baseball star (black + gold, batting helmet, gold chain, ball tosses, bat twirls, right-click stance, left-click swing) and Royal knight (plate armor, plume, cape, longsword, right-click to block with the shield).
+  - **New looks** in the Nugget shop: Master chef (spatula + frying pan, right-click flips the egg), Baseball star and Royal knight (plate armor, plume, cape, longsword, right-click to block with the shield).
+  - **Baseball star**: black + gold uniform, batting helmet, gold chain, 20% bigger, a glossy mahogany bat. Right-click for a batting stance (bat waggle + leg tap), left-click for a pro swing (stride + hip turn). Press **T** to toss a ball up and smack it (CRACK + sparks), **X** to flip the bat and catch it. On the SMP, chat now opens with Enter or /.
   - **Upgraded mobs**: piglins, hoglins, blazes, ghasts and the Ender Dragon are much more detailed.
