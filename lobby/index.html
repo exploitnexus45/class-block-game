@@ -618,30 +618,116 @@ function shFrames() {   // the 12 end portal frame spots around the 3x3 portal
   for (let k = -1; k <= 1; k++) out.push([x + k, y, z - 2], [x + k, y, z + 2], [x - 2, y, z + k], [x + 2, y, z + k]);
   return out;
 }
+// the plan of the maze (same every time, so Eyes of Ender know where the entrance is)
+const SH = { plan: null };
+function shPlan() {
+  if (SH.plan) return SH.plan;
+  const { x: cx, y: fy, z: cz } = STRONGHOLD, F = fy - 1, GX = 54, GZ = 54, N = 21, P = 4, id = (i, j) => j * N + i;
+  let s0 = 4242; const rnd = () => (s0 = (s0 * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const valid = new Uint8Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x0 = GX + i * P, z0 = GZ + j * P;
+    if (Math.hypot(x0 + 2.5 - 96, z0 + 2.5 - 96) > 44) continue;
+    if (x0 + P > cx - 6 && x0 < cx + 6 && z0 + P > cz - 6 && z0 < cz + 6) continue;   // the portal room is there
+    valid[id(i, j)] = 1;
+  }
+  const di = (cx - 6 - GX) / P - 1, dj = Math.floor((cz - GZ) / P);   // the cell right outside the portal room's door
+  const openE = new Uint8Array(N * N), openS = new Uint8Array(N * N), seen = new Uint8Array(N * N);
+  const nb = (i, j) => [[i + 1, j, 'E', i, j], [i - 1, j, 'E', i - 1, j], [i, j + 1, 'S', i, j], [i, j - 1, 'S', i, j - 1]].filter(([a, b2]) => a >= 0 && b2 >= 0 && a < N && b2 < N && valid[id(a, b2)]);
+  const open = (w) => (w[2] === 'E' ? openE : openS)[id(w[3], w[4])] = 1;
+  const isOpen = (w) => (w[2] === 'E' ? openE : openS)[id(w[3], w[4])];
+  // a twisty maze (depth-first), plus a few extra holes so it isn't ONE long path
+  const st = [[di, dj]]; seen[id(di, dj)] = 1;
+  while (st.length) { const [i, j] = st[st.length - 1], ns = nb(i, j).filter(([a, b2]) => !seen[id(a, b2)]); if (!ns.length) { st.pop(); continue; } const w = ns[Math.floor(rnd() * ns.length)]; open(w); seen[id(w[0], w[1])] = 1; st.push([w[0], w[1]]); }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (seen[id(i, j)]) for (const w of nb(i, j)) if (seen[id(w[0], w[1])] && !isOpen(w) && rnd() < 0.05) open(w);
+  // how far is each cell from the portal room? the entrance is the FARTHEST one (hard mode!)
+  const dist = new Int16Array(N * N).fill(-1); dist[id(di, dj)] = 0; const q = [[di, dj]];
+  while (q.length) { const [i, j] = q.shift(); for (const w of nb(i, j)) if (isOpen(w) && dist[id(w[0], w[1])] < 0) { dist[id(w[0], w[1])] = dist[id(i, j)] + 1; q.push([w[0], w[1]]); } }
+  let ent = [di, dj]; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (dist[id(i, j)] > dist[id(ent[0], ent[1])]) ent = [i, j];
+  // rooms: 2x2 cells each
+  const room = new Int8Array(N * N).fill(-1), rooms = [], TYPES = ['library', 'prison', 'fountain', 'library', 'lava', 'storage', 'crossing', 'crossing', 'storage'];
+  for (let tries = 0; tries < 600 && rooms.length < TYPES.length; tries++) {
+    const i = Math.floor(rnd() * (N - 1)), j = Math.floor(rnd() * (N - 1)), cs = [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]];
+    if (cs.some(([a, b2]) => !seen[id(a, b2)] || room[id(a, b2)] >= 0 || (a === di && b2 === dj) || (a === ent[0] && b2 === ent[1]))) continue;
+    if (rooms.some((r) => Math.abs(r.i - i) < 4 && Math.abs(r.j - j) < 4)) continue;   // spread them out
+    for (const [a, b2] of cs) room[id(a, b2)] = rooms.length;
+    rooms.push({ i, j, t: TYPES[rooms.length] });
+  }
+  // chests at the end of some dead ends (a reward for exploring)
+  const ends = [];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (seen[id(i, j)] && room[id(i, j)] < 0 && !(i === ent[0] && j === ent[1]) && !(i === di && j === dj) && nb(i, j).filter(isOpen).length === 1) ends.push([i, j]);
+  const deadChests = []; while (ends.length && deadChests.length < 5) deadChests.push(ends.splice(Math.floor(rnd() * ends.length), 1)[0]);
+  const ex = GX + ent[0] * P + 2, ez = GZ + ent[1] * P + 2;
+  SH.plan = { F, GX, GZ, N, P, valid, seen, openE, openS, room, rooms, di, dj, ent, ex, ez, deadChests, spawner: [cx - 4, fy, cz - 3], chestKind: {} };
+  return SH.plan;
+}
 function buildStronghold(E) {
-  const { x: cx, y: fy, z: cz } = STRONGHOLD, F = fy - 1;   // F = the floor
+  const PL = shPlan(), { F, GX, GZ, N, P, seen, openE, openS, room, rooms } = PL, { x: cx, y: fy, z: cz } = STRONGHOLD, id = (i, j) => j * N + i;
   let s0 = 777; const rnd = () => (s0 = (s0 * 1664525 + 1013904223) >>> 0) / 4294967296;
-  const brick = () => { const r = rnd(); return r < 0.68 ? 8 : r < 0.88 ? 9 : 3; };
-  const room = (x0, x1, y0, y1, z0, z1) => { for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) E.set_block(x, y, z, (x === x0 || x === x1 || y === y0 || y === y1 || z === z0 || z === z1) ? brick() : 0); };
-  // the portal room
-  room(cx - 6, cx + 6, F, F + 8, cz - 6, cz + 6);
-  // long corridors (with little rooms at the end) and lamps in the ceiling
-  room(cx - 1 - 1, cx + 1 + 1, F, F + 4, cz + 6, cz + 22); room(cx - 4, cx + 4, F, F + 5, cz + 20, cz + 28);
-  room(cx - 22, cx - 6, F, F + 4, cz - 2, cz + 2); room(cx - 28, cx - 20, F, F + 5, cz - 4, cz + 4);
-  for (let x = cx - 1; x <= cx + 1; x++) for (let y = F + 1; y <= F + 3; y++) { E.set_block(x, y, cz + 6, 0); E.set_block(cx - 6, y, cz + x - cx, 0); E.set_block(x, y, cz + 22, 0); E.set_block(cx - 20, y, cz + x - cx, 0); }
-  for (let k = 9; k <= 21; k += 4) { E.set_block(cx, F + 4, cz + k, 21); E.set_block(cx - k, F + 4, cz, 21); }
+  const brick = () => { const r = rnd(); return r < 0.58 ? 8 : r < 0.78 ? 57 : r < 0.93 ? 58 : 62; };   // 62 = INFESTED: looks like stone bricks... but isn't
+  const box = (x0, x1, y0, y1, z0, z1, f) => { for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) E.set_block(x, y, z, f(x, y, z)); };
+  const air = () => 0, solid = () => brick();
+  // 1. walls, floors and ceilings around every cell (rooms are taller)
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (seen[id(i, j)]) { const x0 = GX + i * P, z0 = GZ + j * P; box(x0, x0 + P, F, F + (room[id(i, j)] >= 0 ? 6 : 4), z0, z0 + P, solid); }
+  // 2. carve the corridors and the gaps between them
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (seen[id(i, j)]) {
+    const x0 = GX + i * P, z0 = GZ + j * P;
+    box(x0 + 1, x0 + 3, F + 1, F + 3, z0 + 1, z0 + 3, air);
+    if (openE[id(i, j)]) box(x0 + 4, x0 + 4, F + 1, F + 3, z0 + 1, z0 + 3, air);
+    if (openS[id(i, j)]) box(x0 + 1, x0 + 3, F + 1, F + 3, z0 + 4, z0 + 4, air);
+    if (rnd() < 0.07) E.set_block(x0 + 2, F + 4, z0 + 2, 21);   // a few dim lamps (it's DARK down here)
+    else if (rnd() < 0.12) E.set_block(x0 + 1 + Math.floor(rnd() * 3), F + 1, z0 + 1 + Math.floor(rnd() * 3), 9);   // rubble
+  }
+  // 3. rooms
+  const chest = (x, y, z, kind) => { E.set_block(x, y, z, 61); PL.chestKind[x + ',' + y + ',' + z] = kind; };
+  for (const r of rooms) {
+    const xa = GX + r.i * P + 1, xb = xa + 6, za = GZ + r.j * P + 1, zb = za + 6, mx = xa + 3, mz = za + 3;
+    box(xa, xb, F + 1, F + 5, za, zb, air);
+    const door = (x, z) => (x === xa && E.get_block(xa - 1, F + 1, z) === 0) || (x === xb && E.get_block(xb + 1, F + 1, z) === 0) || (z === za && E.get_block(x, F + 1, za - 1) === 0) || (z === zb && E.get_block(x, F + 1, zb + 1) === 0);
+    const edge = (x, z) => x === xa || x === xb || z === za || z === zb;
+    const nearDoor = (x, z) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b2]) => edge(x + a, z + b2) && door(x + a, z + b2));
+    if (r.t === 'library') {
+      for (let z = za; z <= zb; z++) for (let x = xa; x <= xb; x++) if (edge(x, z) && !nearDoor(x, z)) for (let y = F + 1; y <= F + 4; y++) E.set_block(x, y, z, 59);
+      for (const [x, z] of [[mx - 2, mz], [mx + 2, mz]]) for (let y = F + 1; y <= F + 3; y++) E.set_block(x, y, z, 59);
+      chest(mx, F + 1, mz, 'library'); E.set_block(mx, F + 6, mz, 21); E.set_block(mx, F + 6, mz - 2, 21);
+    } else if (r.t === 'prison') {
+      // a row of cells behind iron bars, with a chest locked in one of them
+      const sides = [['z', za, 1], ['z', zb, -1], ['x', xa, 1], ['x', xb, -1]].filter(([ax, v]) => { for (let k = 0; k <= 6; k++) if (ax === 'z' ? door(xa + k, v) : door(v, za + k)) return false; return true; });
+      if (sides.length) { const [ax, v, d] = sides[0], at = (u, w, y, b2) => ax === 'z' ? E.set_block(u, y, w, b2) : E.set_block(w, y, u, b2), lo = ax === 'z' ? xa : za;
+        for (let k = 0; k <= 6; k++) for (let y = F + 1; y <= F + 3; y++) at(lo + k, v + d * 2, y, 60);
+        for (const k of [2, 4]) for (const w of [v, v + d]) for (let y = F + 1; y <= F + 3; y++) at(lo + k, w, y, 8);
+        if (ax === 'z') chest(lo + 5, F + 1, v, 'normal'); else chest(v, F + 1, lo + 5, 'normal');
+        E.set_block(mx, F + 6, mz, 21);
+      } else {   // every wall has a doorway: a 3x3 iron-bar cage in the middle of the room, with the loot locked inside
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) for (let y = F + 1; y <= F + 3; y++) E.set_block(mx + dx, y, mz + dz, (dx || dz) ? 60 : 0);
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) E.set_block(mx + dx, F + 4, mz + dz, 8);
+        chest(mx, F + 1, mz, 'normal'); E.set_block(mx, F + 6, mz, 21);
+      }
+    } else if (r.t === 'fountain') {
+      for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const ring = Math.abs(dx) === 2 || Math.abs(dz) === 2; E.set_block(mx + dx, F - 1, mz + dz, 8); if (ring) E.set_block(mx + dx, F + 1, mz + dz, 57); else E.set_block(mx + dx, F, mz + dz, (dx || dz) ? 4 : 8); }
+      for (let y = F; y <= F + 2; y++) E.set_block(mx, y, mz, 57); E.set_block(mx, F + 3, mz, 21); E.set_block(mx, F + 6, mz, 21);
+    } else if (r.t === 'lava') {
+      for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const ring = Math.abs(dx) === 2 || Math.abs(dz) === 2; if (ring) E.set_block(mx + dx, F + 1, mz + dz, 60); else { E.set_block(mx + dx, F - 1, mz + dz, 8); E.set_block(mx + dx, F, mz + dz, 15); } }
+    }
+    if (r.t === 'storage') { for (const [x, z] of [[xa, za], [xb, zb], [xb, za]]) if (!nearDoor(x, z)) { chest(x, F + 1, z, 'normal'); break; } for (const [x, z] of [[xa + 1, zb - 1], [xb - 1, za + 1]]) E.set_block(x, F + 1, z, 7); E.set_block(mx, F + 6, mz, 21); }
+    if (r.t === 'crossing') { for (const [x, z] of [[mx - 2, mz - 2], [mx + 2, mz - 2], [mx - 2, mz + 2], [mx + 2, mz + 2]]) for (let y = F + 1; y <= F + 5; y++) E.set_block(x, y, z, 57); E.set_block(mx, F + 6, mz, 21); }
+  }
+  for (const [i, j] of PL.deadChests) chest(GX + i * P + 2, F + 1, GZ + j * P + 2, 'normal');
+  // 4. the entrance: a tall dark shaft at the far end of the maze (dig down into it)
+  { const x0 = GX + PL.ent[0] * P, z0 = GZ + PL.ent[1] * P; box(x0, x0 + P, F + 4, F + 9, z0, z0 + P, solid); box(x0 + 1, x0 + 3, F + 1, F + 8, z0 + 1, z0 + 3, air); E.set_block(x0 + 1, F + 1, z0 + 1, 9); E.set_block(x0 + 1, F + 2, z0 + 1, 9); E.set_block(x0 + 2, F + 1, z0 + 1, 9); }
+  // 5. the portal room
+  const R2 = (x0, x1, y0, y1, z0, z1) => box(x0, x1, y0, y1, z0, z1, (x, y, z) => (x === x0 || x === x1 || y === y0 || y === y1 || z === z0 || z === z1) ? brick() : 0);
+  R2(cx - 6, cx + 6, F, F + 8, cz - 6, cz + 6);
+  for (let z = GZ + PL.dj * P + 1; z <= GZ + PL.dj * P + 3; z++) for (let y = F + 1; y <= F + 3; y++) E.set_block(cx - 6, y, z, 0);   // its only door
   for (const [x, z] of [[cx - 4, cz - 4], [cx + 4, cz - 4], [cx - 4, cz + 4], [cx + 4, cz + 4]]) E.set_block(x, F + 8, z, 21);
-  E.set_block(cx, F + 5, cz + 24, 21); E.set_block(cx - 24, F + 5, cz, 21);
-  // a little treasure in the side rooms
-  E.set_block(cx - 3, F + 1, cz + 27, 10); E.set_block(cx + 3, F + 1, cz + 27, 20); E.set_block(cx - 27, F + 1, cz - 3, 20); E.set_block(cx - 27, F + 1, cz + 3, 19);
-  // pillars in the portal room
   for (const [x, z] of [[cx - 5, cz - 5], [cx + 5, cz - 5], [cx - 5, cz + 5], [cx + 5, cz + 5]]) for (let y = F + 1; y <= F + 7; y++) E.set_block(x, y, z, 8);
-  // a raised platform with the frame ring on it, and LAVA under the middle (careful!)
   for (let z = cz - 3; z <= cz + 3; z++) for (let x = cx - 3; x <= cx + 3; x++) E.set_block(x, F, z, 8);
   for (let z = cz - 1; z <= cz + 1; z++) for (let x = cx - 1; x <= cx + 1; x++) { E.set_block(x, F - 1, z, 8); E.set_block(x, F, z, 15); E.set_block(x, fy, z, 0); }
   shFrames().forEach(([x, y, z], i) => E.set_block(x, y, z, ((i * 7 + 3) % 10 === 0) ? 54 : 53));   // a couple of frames already have an eye
-  // steps up to the frame on every side
   for (let k = -1; k <= 1; k++) { E.set_block(cx + k, fy, cz - 3, 9); E.set_block(cx + k, fy, cz + 3, 9); E.set_block(cx - 3, fy, cz + k, 9); E.set_block(cx + 3, fy, cz + k, 9); }
+  // iron bars line the walls, and a SILVERFISH SPAWNER guards the portal
+  for (const z of [cz - 2, cz + 2]) for (let y = F + 2; y <= F + 4; y++) { E.set_block(cx + 6, y, z, 60); }
+  E.set_block(PL.spawner[0], PL.spawner[1], PL.spawner[2], 63);
 }
 function oceanFill(E, seed) {
   const W = E.W, D = E.D, B = E.blocks, HH = 40, at = (x, y, z) => (y * D + z) * W + x;
@@ -739,6 +825,19 @@ float vn(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
 const float RES=400.0; // texture pixels per block face
 void main(){
   float d=floor(vAux.x+0.5); float m=floor(vAux.y+0.5); float lt=vAux.z; float bq=floor(m/16384.0+0.00005); m-=bq*16384.0; float cm=floor(m/1024.0+0.0005); m-=cm*1024.0;
+  if(m>21.5 && m<27.5){ // blocky characters with a pixel-art skin: every part is a grid of little painted pixels
+    float fs=m-22.0, W=floor(vAux.x/128.0), H=floor(vAux.z/128.0); vec2 uv2=vec2(vAux.x-W*128.0, vAux.z-H*128.0), px=floor(uv2);
+    float sd=dot(floor(vCol*24.0),vec3(17.0,31.0,7.0))+fs*3.7;
+    float n1=h3(vec3(px,sd)), n2=h3(vec3(floor(px*0.5),sd+5.0)), n3=h3(vec3(floor(px*0.25),sd+9.0));
+    float k=0.97+0.06*(n1-0.5)+0.05*(n2-0.5)+0.04*(n3-0.5);
+    if(W>2.5 && H>2.5){ if(px.x<0.5||px.y<0.5||px.x>W-1.5||px.y>H-1.5) k*=0.86; else if(px.x<1.5||px.y<1.5) k*=1.04; }   // a dark pixel outline and a light bevel
+    { vec2 fp=fract(uv2); float raised=step(0.52,n2)+step(0.8,n3)*0.6, near=1.0-smoothstep(9.0,26.0,vDist);   // every pixel is a tiny raised voxel: light on one edge, shadow on the other
+      float hi=max(step(fp.x,0.16),step(0.84,fp.y)), lo=max(step(0.84,fp.x),step(fp.y,0.16));
+      k*=1.0+near*((0.045+0.05*raised)*hi-(0.05+0.06*raised)*lo); }
+    k=mix(k,1.0,smoothstep(16.0,46.0,vDist));
+    vec3 col=vCol*k; col*=max(uLight,0.3)*vec3(mix(0.78,1.0,uLight),mix(0.84,1.0,uLight),1.0);
+    col=mix(vec3(dot(col,vec3(0.299,0.587,0.114))),col,1.12); col=mix(col,uFog,smoothstep(30.0,78.0,vDist)); col=mix(col,col*col*(3.0-2.0*col),0.18);
+    FRAG=vec4(col,1.0); return; }
   if(is(m,12.0)){ float f=smoothstep(140.0,260.0,vDist); vec3 cc=mix(vec3(0.66,0.71,0.82), vec3(1.0,1.0,0.99), smoothstep(0.55,1.0,lt)); cc=mix(cc, cc*vec3(1.0,0.8,0.7), clamp((uFog.r-uFog.b)*2.5,0.0,0.6)); FRAG=vec4(mix(cc*max(uLight,0.22),uFog,f*0.7),1.0-f); return; }
   if(is(m,13.0)){ FRAG=vec4(0.0,0.0,0.0,0.34*vCol.r); return; }
   if(m>13.5 && m<15.5){
@@ -1363,6 +1462,7 @@ function buildDog(st) {
     TR = (p) => { const q = rot(p); return [q[0], q[1] + hop, q[2]]; };
   }
   const part = (c, h, col, xf) => {
+    if (!(col === GOLDC || col.glow)) return pushBlock(V, I, c, h, col, (p) => { let w = xf(p, false); if (TR) w = TR(w); return [st.x + w[0] * cy + w[2] * sy, st.y + w[1], st.z - w[0] * sy + w[2] * cy]; });
     for (let f = 0; f < 6; f++) {
       const n = FACES[f], a = n.findIndex(v => v !== 0), u = (a+1)%3, v = (a+2)%3, base = V.length / 9;
       let nn = xf(n.map((x,i)=>x), true);
@@ -1524,14 +1624,16 @@ const BLOCK = {
   4: ['Water', '#3a78e0'], 13: ['Purple magic', '#9a50ff'], 14: ['Teal magic', '#2fd0c8'], 15: ['Lava glow', '#ff8a26'], 16: ['Pink magic', '#ff4f8a'], 21: ['Glowing gold', '#ffe066'], 22: ['Glowing green', '#7cf06a'],
 };
 const END_FRAME = 53, END_FRAME_EYE = 54, END_PORTAL = 55, END_STONE = 56;
+const MOSSY_BRICKS = 57, CRACKED_BRICKS = 58, BOOKSHELF = 59, IRON_BARS = 60, CHEST = 61, INFESTED = 62, MOB_SPAWNER = 63, POOP = 64;
 const SOUL_SAND = 42, CRIMSON_NYL = 43, WARPED_NYL = 44, CRIMSON_STEM = 45, WARPED_STEM = 46, WART = 47, WARPED_WART = 48, SHROOM = 49, BASALT = 50, BLACKSTONE = 51, MAGMA = 52;
 Object.assign(BLOCK, { 42: ['Soul sand', '#5b4536'], 43: ['Crimson nylium', '#8f1f23'], 44: ['Warped nylium', '#1f7a6e'], 45: ['Crimson stem', '#6e2a3e'], 46: ['Warped stem', '#2b6670'],
   47: ['Nether wart block', '#8a1414'], 48: ['Warped wart block', '#14827a'], 49: ['Shroomlight', '#f5a54a'], 50: ['Basalt', '#4d4d55'], 51: ['Blackstone', '#2b2630'], 52: ['Magma block', '#8e3a14'],
-  53: ['End portal frame', '#9ab08a'], 54: ['End portal frame', '#3a8a6a'], 55: ['End portal', '#0a0a18'], 56: ['End stone', '#e6e6a8'] });
+  53: ['End portal frame', '#9ab08a'], 54: ['End portal frame', '#3a8a6a'], 55: ['End portal', '#0a0a18'], 56: ['End stone', '#e6e6a8'],
+  57: ['Mossy stone bricks', '#6f7a62'], 58: ['Cracked stone bricks', '#6e6e70'], 59: ['Bookshelf', '#8a5a34'], 60: ['Iron bars', '#4a4c52'], 61: ['Chest', '#a8742e'], 62: ['Stone bricks', '#78787a'], 63: ['Monster spawner', '#1e2430'], 64: ['Poop block', '#6b4423'] });
 // ---------- BLOCK TEXTURES: 120 x 120 pixels per face, painted by code ----------
 // Every block gets its own hand-made texture (top, side and bottom). They are packed into one big
 // picture (the atlas) that the graphics card reads, and the hotbar draws its little 3D cubes from them.
-const TEX = 120, CELL = 128, ATLAS_W = 2048, ATLAS_H = 2048, TEX_IDS = 57; // ids 32 = nether bricks, 33 = netherrack
+const TEX = 120, CELL = 128, ATLAS_W = 2048, ATLAS_H = 2048, TEX_IDS = 65; // ids 32 = nether bricks, 33 = netherrack
 const TILE = []; // TILE[id*3 + face] = canvas (face 0 top, 1 side, 2 bottom)
 function texRng(seed) { let a = seed >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function texHash(x, y, s) { let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
@@ -1875,6 +1977,25 @@ function pBasaltTop() { const p = new Paint(), n = texFbm(502, [[5, 2], [16, 1]]
 function pBlackstone() { const p = new Paint(), r = texRng(511), n = texFbm(511, [[6, 2], [18, 1], [50, 0.5]]); p.fill((x, y) => vary([0.17, 0.15, 0.19], 0.7 + n(x, y) * 0.6)); for (let i = 0; i < 40; i++) p.blob(r() * TEX, r() * TEX, 3 + r() * 5, 2 + r() * 3, [0.3, 0.27, 0.32], r() * 3, 0.2, 0.7); return p; }
 function pMagma() { const p = pGlow([0.42, 0.16, 0.07], [1, 0.55, 0.12], 521); for (let i = 0; i < 24; i++) p.blob(texHash(i, 1, 9) * TEX, texHash(i, 2, 9) * TEX, 2.5, 2.5, [1, 0.7, 0.2], 0, 0.3, 0.9); return p; }
 const WOOL = { 23: [0.8, 0.2, 0.2], 24: [0.93, 0.5, 0.15], 25: [0.97, 0.85, 0.2], 26: [0.45, 0.8, 0.2], 27: [0.2, 0.35, 0.85], 28: [0.55, 0.25, 0.75], 29: [0.92, 0.92, 0.9], 30: [0.13, 0.13, 0.15] };
+function pMossyBricks() { const p = pBricks([0.45, 0.46, 0.45], [0.2, 0.22, 0.2], 2, 2, 82), r = texRng(583); for (let i = 0; i < 26; i++) p.blob(r() * TEX, r() * TEX, 3 + r() * 9, 2 + r() * 6, [0.27, 0.42, 0.18], r() * 3, 0.3, 0.75); for (let i = 0; i < 5; i++) { const x = r() * TEX; p.line(x, 0, x + (r() - 0.5) * 10, 20 + r() * 40, 2, [0.22, 0.38, 0.14], 0.8); } return p; }
+function pCrackedBricks() { const p = pBricks([0.45, 0.45, 0.47], [0.2, 0.2, 0.22], 2, 2, 84), r = texRng(585); for (let i = 0; i < 9; i++) p.crack(r, r() * TEX, r() * TEX, 10 + Math.floor(r() * 14), [0.16, 0.16, 0.18], null); return p; }
+function pBookshelf() {
+  const p = pPlanks(), r = texRng(587), C = [[0.55, 0.14, 0.12], [0.16, 0.3, 0.55], [0.2, 0.45, 0.22], [0.6, 0.48, 0.18], [0.42, 0.2, 0.45], [0.7, 0.62, 0.5]];
+  for (const y0 of [12, 68]) { let x = 10; while (x < TEX - 12) { const w = 6 + Math.floor(r() * 7), h = 36 + Math.floor(r() * 10), c = C[Math.floor(r() * C.length)], top = y0 + 48 - h;
+      for (let yy = top; yy < y0 + 48; yy++) for (let xx = x; xx < x + w && xx < TEX - 10; xx++) p.set(xx, yy, vary(c, 0.85 + (xx === x ? -0.25 : 0) + texHash(xx, yy, 9) * 0.15));
+      p.line(x, top + 6, x + w - 1, top + 6, 1.5, [0.85, 0.78, 0.4], 0.7); x += w + 1; }
+    for (let xx = 0; xx < TEX; xx++) for (let k = 0; k < 4; k++) p.set(xx, y0 + 48 + k, [0.3, 0.2, 0.11]); }
+  return p;
+}
+function pIronBars() { const p = new Paint(); p.fill((x, y) => [0.07, 0.07, 0.08]); for (const bx of [10, 42, 74, 106]) for (let y = 0; y < TEX; y++) for (let k = 0; k < 9; k++) p.set(bx + k, y, vary([0.5, 0.52, 0.56], 0.6 + Math.sin(k / 8 * Math.PI) * 0.6)); for (const by of [20, 100]) for (let x = 0; x < TEX; x++) for (let k = 0; k < 6; k++) p.set(x, by + k, vary([0.45, 0.47, 0.5], 0.6 + Math.sin(k / 5 * Math.PI) * 0.5)); return p; }
+function pChest(top) {
+  const p = new Paint(), n = texFbm(589, [[6, 1], [24, 0.6]]);
+  p.fill((x, y) => { const e = Math.min(x, y, TEX - 1 - x, TEX - 1 - y); if (e < 7) return vary([0.32, 0.2, 0.1], 0.9 + n(x, y) * 0.2); return vary([0.66, 0.44, 0.2], (0.82 + n(x, y) * 0.3) * (Math.floor(y / 30) % 2 ? 0.92 : 1)); });
+  if (!top) { for (let x = 0; x < TEX; x++) for (let k = 0; k < 5; k++) p.set(x, 44 + k, [0.25, 0.16, 0.08]); for (let y = 40; y < 64; y++) for (let x = 54; x < 74; x++) p.set(x, y, vary([0.72, 0.72, 0.76], y < 44 || x < 57 ? 1.15 : 0.9)); for (let y = 52; y < 58; y++) for (let x = 62; x < 66; x++) p.set(x, y, [0.15, 0.15, 0.17]); }
+  return p;
+}
+function pSpawner() { const p = new Paint(), r = texRng(591); p.fill((x, y) => [0.05, 0.06, 0.09]); for (let i = 0; i < 10; i++) p.blob(40 + r() * 48, 40 + r() * 48, 6 + r() * 10, 6 + r() * 10, r() < 0.5 ? [0.85, 0.35, 0.1] : [0.55, 0.15, 0.55], 0, 0.3, 0.45);
+  for (const c of [0, 31, 63, 95, 124]) for (let t = 0; t < TEX; t++) for (let k = 0; k < 4; k++) { p.set(c + k, t, vary([0.22, 0.26, 0.34], 0.8 + k * 0.15)); p.set(t, c + k, vary([0.22, 0.26, 0.34], 0.8 + k * 0.15)); } return p; }
 function pEndStone(seed = 561) { const p = new Paint(), r = texRng(seed), n = texFbm(seed, [[6, 2], [18, 1], [50, 0.6]]); p.fill((x, y) => vary([0.86, 0.86, 0.62], 0.82 + n(x, y) * 0.35)); for (let i = 0; i < 26; i++) p.blob(r() * TEX, r() * TEX, 2 + r() * 4, 2 + r() * 3, [0.72, 0.72, 0.5], r() * 3, 0.3, 0.7); return p; }
 function pEndFrameSide() { const p = pEndStone(571); p.fill((x, y) => { const c = p.get(x, y); return y < 26 ? [c[0] * 0.55, c[1] * 0.8, c[2] * 0.62] : c; }); for (let x = 0; x < TEX; x += 4) p.set(x, 26, [0.2, 0.35, 0.25]); for (let i = 0; i < 6; i++) p.line(10 + i * 20, 40, 16 + i * 20, 70, 1, [0.35, 0.5, 0.38], 0.6); return p; }
 function pEndFrameTop(eye) {
@@ -1885,6 +2006,30 @@ function pEndFrameTop(eye) {
   return p;
 }
 function pEndPortal() { const p = new Paint(), r = texRng(591); p.fill((x, y) => [0.02, 0.03, 0.06 + 0.04 * Math.sin(x * 0.07 + y * 0.05)]); for (let i = 0; i < 90; i++) { const c = [[0.4, 1, 0.8], [0.7, 0.5, 1], [1, 1, 1], [0.3, 0.6, 1]][i % 4]; p.blob(r() * TEX, r() * TEX, 0.8 + r() * 1.6, 0.8 + r() * 1.6, c, 0, 0, 0.9); } return p; }
+// 💩 the poop block: squishy brown swirls, shiny wet bits, and a few corn kernels (yes really)
+function pPoop(top) {
+  // stacked coils like the 💩 emoji: every coil is lit on top, shiny, and has a dark crease underneath. the top is one big spiral.
+  const p = new Paint(), r = texRng(top ? 641 : 642), n = texFbm(643, [[6, 2], [18, 1], [40, 1]]), band = 30, base = [0.42, 0.23, 0.09];
+  p.fill((x, y) => {
+    let v;
+    if (top) { const dx = x - 60, dy = y - 60, rr = Math.hypot(dx, dy), a = Math.atan2(dy, dx) / (Math.PI * 2) + 0.5; v = (((rr - a * band) % band) + band) % band / band; if (rr < 7) v = 0.35; }
+    else { const w = Math.sin(x / TEX * Math.PI * 4 + Math.floor(y / band) * 1.7) * 3.5; v = (((y + w) % band) + band) % band / band; }
+    const sh = v < 0.07 ? 0.38 : v < 0.12 ? 0.7 : 1.32 - v * 0.62;
+    return vary(base, sh * (0.84 + n(x, y) * 0.3 + texHash(x, y, 644) * 0.06));
+  });
+  // glossy highlights along the top of each coil
+  for (let i = 0; i < 40; i++) {
+    let x = r() * TEX, y, ang = 0;
+    if (top) { const a = r() * 6.283, k = Math.floor(r() * 3), rr = 12 + k * band + (a / 6.283) * band; x = 60 + Math.cos(a) * rr; y = 60 + Math.sin(a) * rr; ang = a + Math.PI / 2; }
+    else { const k = Math.floor(r() * 4); y = k * band + 6 - Math.sin(x / TEX * Math.PI * 4 + k * 1.7) * 3.5; }
+    p.blob(x, y, 3 + r() * 4, 1.1 + r() * 0.8, [0.86, 0.66, 0.45], ang, 0.15, 0.55);
+  }
+  for (let i = 0; i < 10; i++) p.blob(r() * TEX, r() * TEX, 1.2, 0.9, [1, 0.95, 0.85], 0, 0, 0.8);   // little sparkles of shine
+  for (let i = 0; i < 7; i++) p.blob(r() * TEX, r() * TEX, 2.4, 1.9, [0.98, 0.82, 0.2], r() * 3, 0.5);   // corn 🌽
+  for (let i = 0; i < 2; i++) { const x = 20 + r() * 80, y = 20 + r() * 80;   // two flies 🪰
+    p.blob(x, y, 2.2, 1.6, [0.05, 0.05, 0.06], 0, 0.2); p.blob(x - 2.5, y - 2.5, 2.2, 1.2, [0.85, 0.92, 1], 0.6, 0, 0.7); p.blob(x + 2.5, y - 2.5, 2.2, 1.2, [0.85, 0.92, 1], -0.6, 0, 0.7); }
+  return p;
+}
 function buildTiles() {
   const put = (id, top, side, bottom) => { TILE[id * 3] = top.canvas(); TILE[id * 3 + 1] = (side || top).canvas(); TILE[id * 3 + 2] = (bottom || side || top).canvas(); };
   const dirt = pDirt(); put(2, dirt);
@@ -1901,6 +2046,7 @@ function buildTiles() {
   put(45, pStemTop([0.42, 0.14, 0.22], [0.7, 0.3, 0.32], 451), pStemSide([0.42, 0.14, 0.24], [0.6, 0.2, 0.28], 452)); put(46, pStemTop([0.15, 0.32, 0.36], [0.35, 0.7, 0.62], 461), pStemSide([0.14, 0.3, 0.36], [0.22, 0.55, 0.5], 462));
   put(47, pWart([0.6, 0.06, 0.06], 471)); put(48, pWart([0.08, 0.5, 0.46], 481)); put(49, pShroom()); put(50, pBasaltTop(), pBasaltSide()); put(51, pBlackstone()); put(52, pMagma());
   put(53, pEndFrameTop(false), pEndFrameSide(), pEndStone(572)); put(54, pEndFrameTop(true), pEndFrameSide(), pEndStone(573)); put(55, pEndPortal()); put(56, pEndStone());
+  put(57, pMossyBricks()); put(58, pCrackedBricks()); put(59, pPlanks(), pBookshelf(), pPlanks()); put(60, pIronBars()); put(61, pChest(true), pChest(false), pChest(true)); put(62, pBricks()); put(63, pSpawner()); put(64, pPoop(true), pPoop(false), pPoop(false));
 }
 // pack every tile into one big picture with a 4-pixel wrapped border (so far-away blocks blend cleanly)
 let atlasTex = null;
@@ -1955,7 +2101,7 @@ function tagFaces(v, nv, lampsIn) {
       mask = (same(-1, U) ? 1 : 0) | (same(1, U) ? 2 : 0) | (same(-1, W) ? 4 : 0) | (same(1, W) ? 8 : 0);
     }
     const bq = lamps.length && id !== 21 && id !== 22 && id !== 49 ? lampLight(cx + nx * 0.5, cy + ny * 0.5, cz + nz * 0.5) : 0;
-    const code = (mat === 3 || id === 49 || id === 52 || id === 55 ? 400 : 100) + id * 3 + face + mask * 1024 + bq * 16384;
+    const code = (mat === 3 || id === 49 || id === 52 || id === 55 || id === 63 ? 400 : 100) + id * 3 + face + mask * 1024 + bq * 16384;
     for (let j = 0; j < 4; j++) v[o + 7 + j * 9] = code;
   }
 }
@@ -3354,7 +3500,8 @@ function herdStep(dt) {
     if (won) { ach('herd'); fireworks(4); sfx('win'); const sc = Math.round(Math.max(0, HERD.t)); if (sc > HERD.best) { HERD.best = sc; store.set('herdBest', sc); } } else sfx('lose');
   }
 }
-function drawHerd(V, I) {
+function drawHerd(V, I) { RND.on++; try { drawHerd0(V, I); } finally { RND.on--; } }
+function drawHerd0(V, I) {
   if (!HERD.on) return;
   const [cx, cy, cz] = HERD.pen, T = performance.now() / 1000;
   // the pen: wooden posts + a glowing ring
@@ -3735,7 +3882,8 @@ function drawPoop(V, I, x, y, z, s, spin, eyes) {
   box([0, 0.45 * s, 0], [0.14 * s, 0.08 * s, 0.14 * s], BR); box([0.03 * s, 0.57 * s, 0.02 * s], [0.06 * s, 0.06 * s, 0.06 * s], BD);
   if (eyes) for (const sx of [1, -1]) { box([sx * 0.09 * s, 0.32 * s, 0.225 * s], [0.06 * s, 0.06 * s, 0.01], [1, 1, 1]); box([sx * 0.09 * s, 0.31 * s, 0.237 * s], [0.03 * s, 0.03 * s, 0.01], [0.05, 0.05, 0.05]); }
 }
-function drawPigeon(V, I) {
+function drawPigeon(V, I) { RND.on++; try { drawPigeon0(V, I); } finally { RND.on--; } }
+function drawPigeon0(V, I) {
   if (!PIGEON.on) return;
   const P = PIGEON, C = P.c, T = performance.now() / 1000;
   // the ring
@@ -5335,7 +5483,7 @@ function tryPlace(id, allow) {
 // → diamonds → diamond pick → bucket → water → pour on cave lava → obsidian → mine it with the diamond pick.
 const TOOLS = ['Bare hands', 'Wooden pickaxe', 'Stone pickaxe', 'Iron pickaxe', 'Diamond pickaxe'];
 const TOOL_SPEED = [1, 2, 3, 4.2, 6];
-const HARD = { 56: [1.6, 1], 34: [.5, 0], 35: [.5, 0], 36: [.3, 0], 37: [.4, 0], 38: [.2, 0], 39: [.4, 0], 40: [.5, 0], 41: [5, 3], 1: [.5, 0], 2: [.45, 0], 12: [.45, 0], 6: [.2, 0], 5: [1.2, 0], 7: [1, 0], 3: [1.8, 1], 9: [1.7, 1], 8: [2, 1], 17: [2, 1], 18: [2.6, 2], 19: [3, 3], 20: [3.2, 3], 10: [2.4, 2], 11: [7, 4], 31: [.6, 0], 30: [1.4, 1], 23: [.5, 1], 21: [.4, 0], 24: [3, 3] };
+const HARD = { 64: [0.35, 0], 56: [1.6, 1], 57: [2, 1], 58: [1.8, 1], 59: [1, 0], 60: [3, 1], 61: [1.4, 0], 62: [0.5, 0], 63: [3, 1], 34: [.5, 0], 35: [.5, 0], 36: [.3, 0], 37: [.4, 0], 38: [.2, 0], 39: [.4, 0], 40: [.5, 0], 41: [5, 3], 1: [.5, 0], 2: [.45, 0], 12: [.45, 0], 6: [.2, 0], 5: [1.2, 0], 7: [1, 0], 3: [1.8, 1], 9: [1.7, 1], 8: [2, 1], 17: [2, 1], 18: [2.6, 2], 19: [3, 3], 20: [3.2, 3], 10: [2.4, 2], 11: [7, 4], 31: [.6, 0], 30: [1.4, 1], 23: [.5, 1], 21: [.4, 0], 24: [3, 3] };
 const DROP = { 34: 2, 40: 2, 1: 2, 3: 9, 17: 'coal', 18: 'rawIron', 19: 'rawGold', 20: 'diamond', 24: 'diamond' };
 Object.assign(HARD, { 42: [.5, 0], 43: [.45, 0], 44: [.45, 0], 45: [1, 0], 46: [1, 0], 47: [.4, 0], 48: [.4, 0], 49: [.4, 0], 50: [1.3, 1], 51: [1.5, 1], 52: [.6, 1] });
 const ITEM = { torch: 'Torch', veh_jeep: 'Military jeep', veh_heli: 'Attack helicopter', veh_boat: 'Boat', rod: 'Fishing rod', enderPearl: 'Ender pearl', eyeOfEnder: 'Eye of Ender', dragonEgg: 'Dragon egg', cod: 'Raw cod', cookedCod: 'Cooked cod', salmon: 'Raw salmon', cookedSalmon: 'Cooked salmon', tropFish: 'Tropical fish', puffer: 'Pufferfish', goldfish: 'Golden fish', gun_awm: 'AWM sniper', gun_ak: 'AK-47', gun_shotgun: 'Mossberg 500', gun_vector: 'Kriss Vector', ammo_338: '.338 sniper rounds', ammo_762: '7.62 rifle rounds', ammo_12g: '12-gauge shells', ammo_45: '.45 ACP rounds', coal: 'Coal', rawIron: 'Raw iron', rawGold: 'Raw gold', iron: 'Iron ingot', gold: 'Gold ingot', diamond: 'Diamond', flint: 'Flint', leather: 'Leather', feather: 'Feather',
@@ -5380,6 +5528,7 @@ const RECIPES = [
   { name: 'Fishing rod', art: 'rod', need: { 7: 3, feather: 1 }, make: () => { G.items.rod++; Survival.giveHot('rod'); say('🎣 Fishing rod! Right-click <b>water</b> to cast, wait for the bobber to get pulled <b>under</b>, then right-click FAST.', 6000); } },
   { name: 'Boat', smp: true, table: true, art: 'veh_boat', need: { 7: 5 }, make: () => { G.items.veh_boat++; Survival.giveHot('veh_boat'); banner('⛵ BOAT BUILT!', 'Right-click water to put it in, press F to hop in. Row off the edge of the map to sail to another island!', '#6ab0ff', 5000); } },
   { name: '4 Planks', need: { 5: 1 }, block: 7, make: () => Survival.add(7, 4) },
+  { name: '4 Poop blocks 💩', need: { 2: 3, wheat: 1 }, block: 64, make: () => { Survival.add(64, 4); if (!G.poopTip) { G.poopTip = true; say('💩 <b>Poop blocks!</b> Anything that walks on them gets <b>slowed down</b>... and goes <b>PFFFT</b>. Great for zombie traps.', 6000); } } },
   { name: 'Crafting table', need: { 7: 4 }, block: TABLE, make: () => { Survival.add(TABLE, 1); G.tableCrafted = true; } },
   { name: 'Wooden pickaxe', need: { 7: 3 }, tool: 1, table: true },
   { name: 'Stone pickaxe', need: { 9: 3, 7: 2 }, tool: 2, table: true },
@@ -5576,7 +5725,7 @@ function invKeysOwned() {
   return keys;
 }
 function syncSlots(imp = true) {   // make the slots match what you really have
-  if (!G.slots || G.slots.length !== 36) { G.slots = Array(36).fill(null); G.hot.forEach((k, i) => { if (k != null) G.slots[27 + i] = { k, n: 0 }; }); }
+  if (!Array.isArray(G.slots) || G.slots.length < 36) { G.slots = Array(36).fill(null); G.hot.forEach((k, i) => { if (k != null) G.slots[27 + i] = { k, n: 0 }; }); }
   const S = G.slots, owned = invKeysOwned(), total = (k) => kCount(k) || 0;
   // the game put something in (or took it out of) a hotbar slot by itself (crafting, picking up): follow it
   if (imp) for (let i = 0; i < 9; i++) { const hk = G.hot[i], sk = S[27 + i] && S[27 + i].k;
@@ -5584,17 +5733,18 @@ function syncSlots(imp = true) {   // make the slots match what you really have
     if (hk == null) { S[27 + i] = null; continue; }
     let n = 0; for (let q = 0; q < 27; q++) if (S[q] && sameK(S[q].k, hk)) { n += S[q].n; S[q] = null; }
     S[27 + i] = { k: hk, n }; }
-  for (let i = 0; i < 36; i++) if (S[i] && !owned.some((k) => sameK(k, S[i].k))) S[i] = null;
+  for (let i = 0; i < S.length; i++) if (S[i] && !owned.some((k) => sameK(k, S[i].k))) S[i] = null;
   if (CUR && !owned.some((k) => sameK(k, CUR.k))) CUR = null;
   for (const k of owned) {
-    const t = total(k), idx = []; for (let i = 0; i < 36; i++) if (S[i] && sameK(S[i].k, k)) idx.push(i);
+    const t = total(k), idx = []; for (let i = 0; i < S.length; i++) if (S[i] && sameK(S[i].k, k)) idx.push(i);
     let sum = idx.reduce((a, i) => a + S[i].n, 0) + (CUR && sameK(CUR.k, k) ? CUR.n : 0);
     if (CUR && sameK(CUR.k, k) && CUR.n > t) { CUR.n = t; sum = t; }
     // too many shown: take from the end (hotbar first); too few: add to the first stack, or a new one
     for (let j = idx.length - 1; j >= 0 && sum > t; j--) { const i = idx[j], cut = Math.min(S[i].n, sum - t); S[i].n -= cut; sum -= cut; if (S[i].n <= 0 && idx.length > 1) S[i] = null; }
-    if (sum < t) { const i = idx.find((q) => S[q]); if (i != null) S[i].n += t - sum; else { let e = S.findIndex((q, qi) => !q && qi < 27); if (e < 0) e = S.findIndex((q) => !q); if (e >= 0) S[e] = { k, n: t - sum }; } }
+    if (sum < t) { const i = idx.find((q) => S[q]); if (i != null) S[i].n += t - sum; else { let e = S.findIndex((q, qi) => !q && qi < 27); if (e < 0) e = S.findIndex((q, qi) => !q && qi >= 36); if (e < 0) { e = S.length; for (let q = 0; q < 9; q++) S.push(null); } S[e] = { k, n: t - sum }; } }   // no room? the backpack grows a row
     for (const i of idx) if (S[i] && S[i].n <= 0 && t > 0 && idx.filter((q) => S[q]).length === 1) S[i].n = Math.max(1, Math.min(t, S[i].n || t));
   }
+  while (S.length > 36 && S.slice(S.length - 9).every((q) => !q)) S.length -= 9;   // drop empty backpack rows
   for (let i = 0; i < 9; i++) G.hot[i] = S[27 + i] ? (isNaN(S[27 + i].k) ? S[27 + i].k : +S[27 + i].k) : null;
 }
 function curEl() {
@@ -5605,15 +5755,22 @@ function curEl() {
 }
 function returnCursor() {   // closing the inventory: put the held stack back
   if (!CUR || !G.slots) { CUR = null; return; }
-  const S = G.slots; let i = S.findIndex((q) => q && sameK(q.k, CUR.k)); if (i < 0) i = S.findIndex((q, qi) => !q && qi < 27); if (i < 0) i = S.findIndex((q) => !q);
-  if (i >= 0) { if (S[i]) S[i].n += CUR.n; else S[i] = CUR; } CUR = null; syncSlots(false); curEl();
+  const S = G.slots; let i = S.findIndex((q) => q && sameK(q.k, CUR.k)); if (i < 0) i = S.findIndex((q, qi) => !q && qi < 27); if (i < 0) i = S.findIndex((q, qi) => !q && qi >= 36); if (i < 0) i = S.findIndex((q) => !q);
+  if (i < 0) { i = S.length; for (let q = 0; q < 9; q++) S.push(null); }
+  if (S[i]) S[i].n += CUR.n; else S[i] = CUR; CUR = null; syncSlots(false); curEl();
 }
 function slotAct(i, btn, shift) {
-  const S = G.slots, s = S[i];
+  const S = G.slots, s = S[i], isHot = i >= 27 && i < 36;
+  // the hotbar only takes things you can hold and use (blocks, food, tools...), not materials like diamonds
+  const noHold = (k) => { if (Survival.keep(k)) return false; sfx('click'); say(`<b>${kName(k)}</b> can't go in the hotbar. Keep it in your inventory or backpack.`, 2500); return true; };
+  if (shift && s && !CUR && !isHot && noHold(s.k)) return;
+  if (!shift && isHot && CUR && noHold(CUR.k)) return;
   if (shift && s && !CUR) {   // shift-click: inventory <-> hotbar
-    const toHot = i < 27, from = toHot ? 27 : 0, to = toHot ? 36 : 27;
-    let j = -1; for (let q = from; q < to; q++) if (S[q] && sameK(S[q].k, s.k)) { j = q; break; }
-    if (j < 0) for (let q = from; q < to; q++) if (!S[q]) { j = q; break; }
+    const toHot = i < 27 || i >= 36, spots = [];
+    if (toHot) for (let q = 27; q < 36; q++) spots.push(q); else { for (let q = 0; q < 27; q++) spots.push(q); for (let q = 36; q < S.length; q++) spots.push(q); }
+    let j = spots.find((q) => S[q] && sameK(S[q].k, s.k)) ?? -1;
+    if (j < 0) j = spots.find((q) => !S[q]) ?? -1;
+    if (j < 0 && !toHot) { j = S.length; for (let q = 0; q < 9; q++) S.push(null); }
     if (j < 0) return sfx('click');
     if (S[j]) S[j].n += s.n; else S[j] = s; S[i] = null; sfx('pop');
   } else if (btn === 2) {     // right-click: take half / drop one
@@ -5635,7 +5792,7 @@ function invSection(el) {
   const lab = document.createElement('div'); lab.className = 'mcl'; lab.textContent = 'Inventory'; el.appendChild(lab);
   const mk = (i, parent) => {
     const s = G.slots[i], k = s && s.k;
-    const tip = s ? `${k === 'bucket' ? (G.bucket === 2 ? 'Water bucket' : G.bucket === 3 ? 'Lava bucket' : 'Bucket') : k === 'fns' ? 'Flint and steel' : kName(k)}\n<span class="need">Click or drag to move · right-click: half · shift-click: ${i < 27 ? 'to hotbar' : 'to inventory'}</span>` : (i >= 27 ? `Hotbar slot ${i - 26}` : '');
+    const tip = s ? `${k === 'bucket' ? (G.bucket === 2 ? 'Water bucket' : G.bucket === 3 ? 'Lava bucket' : 'Bucket') : k === 'fns' ? 'Flint and steel' : kName(k)}\n<span class="need">Click or drag to move · right-click: half · shift-click: ${i < 27 || i >= 36 ? 'to hotbar' : 'to inventory'}</span>` : (i >= 27 ? `Hotbar slot ${i - 26}` : '');
     const b = mcSlot(s ? kArt(k) : '', s ? s.n : 0, tip, null, i >= 27 && i - 27 === selected ? 'sel' : '');
     b.addEventListener('contextmenu', (e) => e.preventDefault());
     b.addEventListener('mousedown', (e) => { e.preventDefault(); if (e.button === 2) return slotAct(i, 2, false); if (e.button !== 0) return; if (e.shiftKey) return slotAct(i, 0, true); dragFrom = CUR ? null : i; slotAct(i, 0, false); });
@@ -5645,6 +5802,11 @@ function invSection(el) {
   };
   const grid = document.createElement('div'); grid.className = 'mcgrid mcinv'; el.appendChild(grid);
   for (let i = 0; i < 27; i++) mk(i, grid);
+  if (G.slots.length > 36) {   // the backpack: extra rows when you own more kinds of stuff than 27 slots can hold
+    const bl = document.createElement('div'); bl.className = 'mcl'; bl.textContent = `Backpack · ${G.slots.length - 36} more slots (scroll)`; el.appendChild(bl);
+    const bp = document.createElement('div'); bp.className = 'mcgrid mcinv'; bp.style.cssText = 'max-height:calc(var(--s) * 3.2);overflow-y:auto;overflow-x:hidden'; el.appendChild(bp);
+    for (let i = 36; i < G.slots.length; i++) mk(i, bp);
+  }
   const gap = document.createElement('div'); gap.className = 'mcgap'; el.appendChild(gap);
   const hot = document.createElement('div'); hot.className = 'mcgrid mcinv'; el.appendChild(hot);
   for (let i = 27; i < 36; i++) mk(i, hot);
@@ -5765,8 +5927,9 @@ const MOBS = {
   enderman: { hp: 20, hw: 0.3, h: 2.9, speed: 3.4, hostile: true },
   dragon: { hp: 200, hw: 2.6, h: 2.6, speed: 0, hostile: true, fly: true },
   crystal: { hp: 1, hw: 0.6, h: 1.5, speed: 0, hostile: true, fly: true },
+  silverfish: { hp: 4, hw: 0.3, h: 0.4, speed: 3.4, hostile: true },
 };
-const MOB_NAMES = { dragon: 'Ender Dragon', crystal: 'End crystal', enderman: 'Enderman', nugget: 'Nugget', wolf: 'Wolf', horse: 'Horse', cow: 'Cow', pig: 'Pig', sheep: 'Sheep', chicken: 'Chicken', zombie: 'Zombie', skeleton: 'Skeleton', creeper: 'Creeper', blaze: 'Blaze', ghast: 'Ghast', piglin: 'Piglin', hoglin: 'Hoglin', magma: 'Magma cube' };
+const MOB_NAMES = { silverfish: 'Silverfish', dragon: 'Ender Dragon', crystal: 'End crystal', enderman: 'Enderman', nugget: 'Nugget', wolf: 'Wolf', horse: 'Horse', cow: 'Cow', pig: 'Pig', sheep: 'Sheep', chicken: 'Chicken', zombie: 'Zombie', skeleton: 'Skeleton', creeper: 'Creeper', blaze: 'Blaze', ghast: 'Ghast', piglin: 'Piglin', hoglin: 'Hoglin', magma: 'Magma cube' };
 const TOOL_DMG = [2, 3, 4, 5, 6];
 const WSIZE = 64 * 40 * 64;
 // one heart picture, filled by a CSS variable so full / half / empty share it
@@ -6158,6 +6321,10 @@ const Survival = {
     const pk = posKey(h.x, h.y, h.z);
     if (G.tables.delete(pk)) { this.add(TABLE, 1); say('Picked up your crafting table.', 3000); return; }
     G.furnaceAt.delete(pk);
+    if (h.id === INFESTED) { shSilverfish(h.x + 0.5, h.y, h.z + 0.5); say('🐛 That block was <b>infested</b>! A silverfish came out!', 2500); return; }
+    if (h.id === MOB_SPAWNER) { this.grantXP(h.x + 0.5, h.y + 0.5, h.z + 0.5, 10); say('💥 You broke the <b>silverfish spawner</b>!', 3000); return; }
+    if (h.id === CHEST) { shChestOpen(h, true); this.add(7, 3); return; }
+    if (h.id === BOOKSHELF) { this.add(7, 3); say('+3 <b>Planks</b> (from the bookshelf)', 2500); return; }
     // a portal loses its magic if you break its frame
     if (h.id === OBSIDIAN) this.breakPortalsNear(h.x, h.y, h.z);
     if (h.id === GRAVEL) {
@@ -6188,6 +6355,7 @@ const Survival = {
   },
   damageMob(m, by) {
     if (m.inv) return;
+    if (m.type === 'silverfish') shWake(m.x, m.y, m.z);   // hit one and the walls around it wake up too
     if (m.type === 'piglin' && G.mobs) for (const o of G.mobs) if (o.type === 'piglin' && !o.dead && Math.hypot(o.x - m.x, o.z - m.z) < 16) o.angry = true;   // hit one piglin and they ALL get mad
     if (m.type === 'zombie' && G.mobs) for (const o of G.mobs) if (o.type === 'zombie' && !o.dead && Math.hypot(o.x - m.x, o.z - m.z) < 14) o.rage = 6;   // hurt one zombie and the whole horde gets angry
     if (m.type === 'nugget') { if (!by) say(`That's ${dn('Nugget')}! He's on YOUR team. 🐶`, 2000); return; }
@@ -6208,7 +6376,7 @@ const Survival = {
     if (m.type === 'crystal') return crystalBoom(m);
     m.dead = true; sfx('kill'); if (MOBS[m.type].hostile) { achKill(); jobAct('kill', m.type, [m.x, m.y + 1.5, m.z]); if (by && by.nug) nugXP(5); }
     this.puff(m.x, m.y + 0.6, m.z, [0.9, 0.9, 0.9]);
-    this.grantXP(m.x, m.y + 0.5, m.z, m.baby > 0 ? 0 : m.type === 'blaze' || m.type === 'ghast' ? 10 : m.type === 'hoglin' || m.type === 'enderman' ? 7 : hostile ? 5 : 1 + Math.floor(Math.random() * 3));
+    this.grantXP(m.x, m.y + 0.5, m.z, m.baby > 0 ? 0 : m.type === 'blaze' || m.type === 'ghast' ? 10 : m.type === 'hoglin' || m.type === 'enderman' ? 7 : m.type === 'silverfish' ? 1 : hostile ? 5 : 1 + Math.floor(Math.random() * 3));
     if (m.baby > 0) return;
     if (!by && ench('sword', 'loot') && Math.random() < ench('sword', 'loot') * 0.34) { const LOOT = { zombie: 'rottenFlesh', skeleton: 'bone', creeper: 'gunpowder', blaze: 'blazeRod', cow: 'beef', pig: 'pork', chicken: 'chicken', sheep: 'mutton' }[m.type]; if (LOOT && G.items[LOOT] != null) { G.items[LOOT]++; popNum(m.x, m.y + 1.4, m.z, 'LOOTING! +1', '#c890ff'); } }
     const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -6262,6 +6430,7 @@ const Survival = {
         return;
       }
     }
+    if (h && h.id === CHEST) return shChestOpen(h);
     if (k === 'rod' && G.items.rod > 0) return fishUse();
     if (k === 'eyeOfEnder' && G.items.eyeOfEnder > 0) { if (h && (h.id === END_FRAME || h.id === END_FRAME_EYE)) return eyeInsert(h); return eyeThrow(); }
     if (k === 'enderPearl' && G.items.enderPearl > 0) return pearlThrow();
@@ -6852,7 +7021,14 @@ const Survival = {
         pushBox(V, I, o, [sx * 0.507, 0.28, sz * 0.507], [sz ? 0.18 : 0.006, 0.05, sx ? 0.18 : 0.006], [1, 0.55, 0.15], 0, 3);
       }
     }
-    for (const m of G.mobs) this.drawMob(V, I, m);
+    RND.on++;
+    try {
+      for (const m of G.mobs) {
+        const b = Math.sin(G.t * 2.3 + m.x * 1.3) * 0.016, hk = m.hit > 0 ? Math.min(1, m.hit * 4) : 0, sq = 1 - 0.16 * hk, wd = 1 + 0.1 * hk;
+        RND.A = m.type === 'dragon' || m.type === 'crystal' ? null : (p) => [p[0] * wd, p[1] * (1 + b) * sq, p[2] * wd];
+        this.drawMob(V, I, m);
+      }
+    } finally { RND.on--; RND.A = null; }
     for (const f of G.fireballs || []) pushBox(V, I, [f.x, f.y, f.z], [0, 0, 0], [0.15, 0.15, 0.15], [1, 0.85, 0.4], f.t * 8, 3);
     for (const o of G.orbs || []) { const p = 1 + Math.sin(o.t * 10 + o.x) * 0.2, sz = (0.05 + o.v * 0.025) * p; pushBox(V, I, [o.x, o.y, o.z], [0, 0, 0], [sz, sz, sz], [0.65 + Math.sin(o.t * 6) * 0.2, 1, 0.25], o.t * 3, 3); }
     if (G.dim === 'over') for (const c of G.crops) {
@@ -6921,6 +7097,15 @@ const Survival = {
       eyes(hy + 0.05, hz + 0.172, 0.15, 0.04);
       for (const s2 of [1, -1]) { box([s2 * 0.31, hy + 0.06, hz - 0.04], [0.08, 0.035, 0.05], B); box([s2 * 0.31, hy + 0.06, hz - 0.004], [0.06, 0.02, 0.006], PK);
         box([s2 * 0.2, hy + 0.27, hz - 0.02], [0.035, 0.05, 0.035], [0.92, 0.88, 0.76]); box([s2 * 0.22, hy + 0.34, hz - 0.02], [0.022, 0.03, 0.022], [0.55, 0.5, 0.42]); }
+      box([0, hy - 0.2, hz - 0.12], [0.2, 0.025, 0.12], [0.55, 0.2, 0.12]); box([0, hy - 0.26, hz + 0.02], [0.04, 0.045, 0.04], [0.92, 0.75, 0.25]); box([0, hy - 0.3, hz + 0.02], [0.012, 0.012, 0.012], [0.4, 0.3, 0.1]);   // leather collar + cowbell
+      box([0.31, hy + 0.02, hz - 0.03], [0.03, 0.04, 0.008], [0.95, 0.85, 0.2]);                                         // yellow ear tag
+      for (const s2 of [1, -1]) { box([s2 * 0.2, hy + 0.255, hz - 0.02], [0.038, 0.008, 0.038], [0.7, 0.62, 0.5]); box([s2 * 0.21, hy + 0.3, hz - 0.02], [0.026, 0.006, 0.026], [0.7, 0.62, 0.5]);   // horn rings
+        box([s2 * 0.15, hy + 0.1, hz + 0.18], [0.008, 0.012, 0.006], [0.1, 0.07, 0.05]); box([s2 * 0.07, hy - 0.09, hz + 0.225], [0.012, 0.008, 0.004], [0.95, 0.85, 0.85]); }   // lashes + nose shine
+      box([0, hy + 0.24, hz + 0.08], [0.09, 0.03, 0.06], BD); box([0.04, hy + 0.26, hz + 0.13], [0.04, 0.025, 0.04], B);   // forelock
+      box([0, hy - 0.2, hz + 0.19], [0.1, 0.006, 0.006], [0.25, 0.12, 0.12]);                                            // mouth line
+      for (const [sx, sz, p] of [[1, 1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1]]) box([sx * 0.2, 0.04, sz * 0.42 + sw * p * 0.4 + 0.1], [0.006, 0.04, 0.012], [0.05, 0.04, 0.03]);   // split hooves
+      box([0.362, 0.62 + bob, 0], [0.006, 0.006, 0.45], BD); box([-0.362, 0.62 + bob, 0], [0.006, 0.006, 0.45], BD);   // belly line
+      box([tw * 1.4, 0.52 + bob, -0.645], [0.03, 0.05, 0.03], [0.12, 0.09, 0.07]);                                       // longer tail tuft
     } else if (m.type === 'pig') {
       const P = [0.95, 0.64, 0.63], PD = sh(P, 0.8), PL = [1, 0.75, 0.74];
       legs(0.17, 0.3, 0.15, 0.08, P, [0.6, 0.36, 0.38]);
@@ -6932,6 +7117,12 @@ const Survival = {
       box([0, hy - 0.06, 0.75], [0.11, 0.075, 0.03], [0.88, 0.48, 0.54]); for (const s2 of [1, -1]) box([s2 * 0.045, hy - 0.06, 0.782], [0.022, 0.028, 0.005], [0.4, 0.15, 0.2]);
       eyes(hy + 0.06, 0.735, 0.13, 0.032);
       const flop = Math.sin(T * 1.7) * 0.02; for (const s2 of [1, -1]) box([s2 * 0.15, hy + 0.2 + flop, 0.6], [0.07, 0.03, 0.08], PD);   // floppy ears
+      for (let k = 0; k < 6; k++) box([((k * 37) % 5 - 2) * 0.03, 0.81 + bob, -0.3 + k * 0.11], [0.006, 0.02, 0.006], PL);   // bristles on the back
+      for (const [sx, sz, p] of [[1, 1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1]]) box([sx * 0.17, 0.04, sz * 0.3 + sw * p * 0.4 + 0.085], [0.006, 0.04, 0.008], [0.35, 0.18, 0.2]);   // split trotters
+      box([0, hy - 0.012, 0.782], [0.08, 0.004, 0.004], [0.75, 0.38, 0.45]); box([-0.05, hy - 0.035, 0.785], [0.018, 0.01, 0.003], [1, 0.85, 0.88]);   // snout wrinkle + shine
+      for (const s2 of [1, -1]) { box([s2 * 0.13, hy + 0.1, 0.738], [0.03, 0.006, 0.006], [0.35, 0.2, 0.2]); box([s2 * 0.04, hy - 0.15, 0.735], [0.03, 0.006, 0.006], [0.6, 0.3, 0.35]); }   // lashes + smile
+      box([0, hy - 0.16, 0.735], [0.012, 0.012, 0.006], [0.6, 0.3, 0.35]);
+      box([0, 0.3 + bob, 0.05], [0.2, 0.03, 0.3], PL);                                                                    // round belly
     } else if (m.type === 'sheep') {
       const Wl = [0.95, 0.95, 0.91], WD = sh(Wl, 0.84), F = [0.86, 0.76, 0.66], FD = sh(F, 0.7);
       legs(0.18, 0.36, 0.27, 0.07, F, [0.22, 0.18, 0.16]);
@@ -6943,6 +7134,11 @@ const Survival = {
       box([0, hy + 0.13, 0.6], [0.2, 0.09, 0.18], Wl);
       eyes(hy + 0.03, 0.795, 0.09, 0.03);
       for (const s2 of [1, -1]) box([s2 * 0.23, hy + 0.04 + Math.sin(T * 2 + s2) * 0.015, 0.58], [0.07, 0.03, 0.05], F);
+      for (let k = 0; k < 14; k++) { const a = k * 2.4, px = Math.cos(a) * 0.3, pz = Math.sin(a) * 0.45; box([px, 0.98 + bob + (k % 3) * 0.08, pz], [0.06, 0.05, 0.06], k % 2 ? Wl : WD); }   // little wool curls all over
+      for (const [sx, sz, p] of [[1, 1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1]]) box([sx * 0.18, 0.03, sz * 0.36 + sw * p * 0.4], [0.075, 0.03, 0.075], [0.15, 0.12, 0.1]);   // dark hooves
+      for (const s2 of [1, -1]) { box([s2 * 0.25, hy + 0.04, 0.6], [0.04, 0.015, 0.03], [0.95, 0.7, 0.7]); box([s2 * 0.09, hy + 0.03, 0.81], [0.025, 0.008, 0.004], [0.08, 0.06, 0.05]); }   // pink ears, sideways pupils
+      box([0, hy - 0.125, 0.812], [0.004, 0.025, 0.004], [0.25, 0.18, 0.16]); box([0.02, hy - 0.15, 0.812], [0.02, 0.004, 0.004], [0.25, 0.18, 0.16]); box([-0.02, hy - 0.15, 0.812], [0.02, 0.004, 0.004], [0.25, 0.18, 0.16]);   // Y nose
+      box([0, hy + 0.23, 0.66], [0.1, 0.04, 0.08], Wl);                                                                    // a fluffy top
     } else {
       const Wh = [0.98, 0.97, 0.95], WS = sh(Wh, 0.84), Y = [0.96, 0.66, 0.2], R = [0.88, 0.14, 0.14];
       const flap = m.walking ? Math.sin(T * 14) * 0.05 : 0, peck = graze * (Math.sin(T * 6) > 0 ? 0.12 : 0);
@@ -6954,6 +7150,12 @@ const Survival = {
       box([0, hy, hz], [0.11, 0.14, 0.1], Wh);
       box([0, hy - 0.02, hz + 0.13], [0.06, 0.03, 0.04], Y); box([0, hy - 0.05, hz + 0.125], [0.045, 0.015, 0.03], sh(Y, 0.8));
       box([0, hy - 0.1, hz + 0.105], [0.03, 0.045, 0.02], R); box([0, hy + 0.16, hz + 0.02], [0.02, 0.04, 0.07], R); box([0, hy + 0.19, hz - 0.02], [0.02, 0.03, 0.03], R);   // wattle + comb
+      for (const s2 of [1, -1]) { for (let k = 0; k < 3; k++) box([s2 * 0.2, 0.4 + bob + flap - k * 0.035, -0.1 + k * 0.03], [0.01, 0.025, 0.08 - k * 0.015], k % 2 ? Wh : WS);   // wing feathers
+        for (let k = 0; k < 3; k++) box([s2 * 0.07, 0.04 + k * 0.035, sw * s2 + 0.022], [0.024, 0.004, 0.004], sh(Y, 0.75));   // leg scales
+        box([s2 * 0.07 + 0.035, 0.012, sw * s2 + 0.1], [0.012, 0.01, 0.03], Y); box([s2 * 0.07 - 0.035, 0.012, sw * s2 + 0.1], [0.012, 0.01, 0.03], Y); box([s2 * 0.07, 0.012, sw * s2 - 0.04], [0.01, 0.01, 0.025], Y);   // toes
+        box([s2 * 0.02, hy - 0.005, hz + 0.17], [0.006, 0.006, 0.004], [0.4, 0.25, 0.1]); }   // nostrils
+      for (let k = 0; k < 3; k++) box([(k - 1) * 0.05, 0.75 + bob - Math.abs(k - 1) * 0.04, -0.29], [0.02, 0.07, 0.02], k === 1 ? WS : Wh);   // tall tail feathers
+      box([0, 0.5 + bob, 0.225], [0.1, 0.06, 0.006], WS);                                                                     // chest fluff
       eyes(hy + 0.05, hz + 0.105, 0.07, 0.028);
     }
   },
@@ -7041,7 +7243,7 @@ const Survival = {
     if (m.type === 'piglin' && !m.angry) return this.piglinCalm(m, dt, d);
     if (m.type === 'magma') { m.hopT = (m.hopT || 0) - dt; if (m.hopT <= 0 && m.vy === 0 && d < 18) { m.vy = 6; m.hopT = 0.9 + Math.random() * 0.6; if (Math.random() < 0.5) mobVoice(m); } }
     // zombies and skeletons burn when the sun is up
-    if (G.dim === 'over' && !G.night && m.type !== 'creeper') {
+    if (G.dim === 'over' && !G.night && m.type !== 'creeper' && m.type !== 'silverfish') {
       m.burn = (m.burn || 0) - dt;
       if (m.burn <= 0) { m.burn = 1; if (this.skyAbove(m)) { m.hp -= 3; m.hit = 0.2; m.onFire = 1.2; if (m.hp <= 0) { m.dead = true; this.grantXP(m.x, m.y + 0.5, m.z, 3); } } }
     }
@@ -7057,6 +7259,7 @@ const Survival = {
       walk *= watching ? 0.3 : 1.55;   // freezes while you look at it... then rushes when you turn around
     }
     if (m.fuse != null || d < 0.9) walk = 0;
+    if (E.get_block(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)) === POOP) { walk *= 0.4; if (!m.onPoop && walk > 0) sfxAt('fart', m.x, m.y + 0.5, m.z); m.onPoop = true; } else m.onPoop = false;
     let vx = dx * walk + m.kx, vz = dz * walk + m.kz;
     // skeletons circle-strafe around you while they shoot
     if (m.type === 'skeleton' && d < s.range + 4 && m.fuse == null) {
@@ -7097,6 +7300,10 @@ const Survival = {
       m.cool -= dt;
       if (close && m.cool <= 0) { m.cool = 1; this.hurt(3, 'A zombie got you', true, dx, dz); }
       if (Math.random() < dt * 0.06) sfxAt('groan', m.x, m.y + 1.5, m.z);
+    } else if (m.type === 'silverfish') {
+      m.cool -= dt;
+      if (d < 1.0 && Math.abs(py - m.y) < 1.6 && m.cool <= 0) { m.cool = 0.7; this.hurt(1, 'A silverfish nibbled you', true, dx, dz); }
+      if (Math.random() < dt * 0.5) sfxAt('click', m.x, m.y, m.z);
     } else if (m.type === 'skeleton') {
       m.shootT -= dt;
       if (m.shootT <= 0 && d < s.range + 5) { m.shootT = 2.4; if (this.canSee(m)) this.shoot(m, 'arrow'); }
@@ -7261,6 +7468,14 @@ const Survival = {
   drawMonster(V, I, m, box, C) {
     const sw = Math.sin(m.phase) * 0.35, T = G.t + m.phase, sh = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
     const flash = m.fuse != null && Math.sin(G.t * 22) > 0, F = (c) => flash ? [Math.min(1, c[0] + 0.55), Math.min(1, c[1] + 0.55), Math.min(1, c[2] + 0.55)] : c;
+    if (m.type === 'silverfish') {   // a little grey armored bug
+      const G1 = m.hit > 0 ? [0.9, 0.3, 0.3] : [0.55, 0.56, 0.6], G2 = [0.42, 0.43, 0.47], wig = Math.sin((m.phase || 0) * 4);
+      const seg = [[0, 0.11, 0.3, 0.11, 0.09], [0, 0.14, 0.12, 0.15, 0.13], [0, 0.15, -0.08, 0.16, 0.14], [0, 0.12, -0.26, 0.12, 0.1], [0, 0.08, -0.4, 0.07, 0.06]];
+      seg.forEach(([x, y, z, w, h], k) => { const off = wig * 0.04 * (k - 1.5); box([x + off, y, z], [w, h, 0.1], k % 2 ? G2 : G1); box([x + off, y + h + 0.01, z], [w * 0.7, 0.012, 0.08], [0.68, 0.69, 0.72]); });
+      for (const s2 of [1, -1]) { box([s2 * 0.06, 0.13, 0.45], [0.008, 0.008, 0.08], [0.3, 0.3, 0.32]); box([s2 * 0.16, 0.03, 0.12], [0.06, 0.02, 0.015], G2); box([s2 * 0.17, 0.03, -0.08], [0.06, 0.02, 0.015], G2); }
+      box([0.06, 0.15, 0.4], [0.02, 0.02, 0.01], [0.05, 0.05, 0.05]); box([-0.06, 0.15, 0.4], [0.02, 0.02, 0.01], [0.05, 0.05, 0.05]);
+      return;
+    }
     if (m.type === 'dragon') return drawDragon(V, I, m);
     if (m.type === 'crystal') return drawCrystal(V, I, m);
     if (m.type === 'enderman') {
@@ -7275,36 +7490,89 @@ const Survival = {
       if (carrying) { const c = hexRgb(blockCol(m.carry)); box([0, 1.95, 0.55], [0.2, 0.2, 0.2], c); box([0, 2.152, 0.55], [0.2, 0.004, 0.2], m.carry === 1 ? [0.36, 0.62, 0.24] : c); }
       box([jit, 2.5 + lift, 0], [0.22, 0.22, 0.22], K); box([jit, 2.73 + lift, 0], [0.215, 0.012, 0.215], K2);
       for (const s2 of [1, -1]) { box([jit + s2 * 0.105, 2.52 + lift, 0.222], [0.075, 0.022, 0.004], P, 3); box([jit + s2 * 0.105, 2.52 + lift, 0.226], [0.03, 0.014, 0.004], P2, 3); }
+      for (const s2 of [1, -1]) { box([s2 * 0.24, 2.2, 0], [0.07, 0.06, 0.08], K2); box([s2 * 0.1, 0.78, sw * 0.5 * s2 + 0.02], [0.065, 0.04, 0.065], K2);   // shoulders + knees
+        if (!carrying) box([s2 * 0.26, 1.45 + (ang ? 0.1 : 0), -sw * 0.4 * s2], [0.06, 0.04, 0.06], K2); }                 // elbows
+      box([jit, 2.33 + lift, 0.222], [0.15, 0.005, 0.004], K2); box([jit, 2.65 + lift, 0.222], [0.2, 0.005, 0.004], K2);   // jaw + brow lines
       if (ang) { box([jit, 2.3, 0.01], [0.2, 0.08, 0.2], K2); box([jit, 2.36, 0.212], [0.16, 0.04, 0.004], [0.25, 0.05, 0.1]); }
       return;
     }
     if (m.type === 'ghast') {
-      const W = [0.96, 0.95, 0.93], W2 = [0.84, 0.83, 0.82], K = [0.12, 0.1, 0.1], R = [0.75, 0.08, 0.08], open = m.charge > 0 || m.hit > 0, T = G.t * 2 + m.phase;
+      // a giant crying jellyfish-cube: patchy skin, seams, tear streaks, angry red eyes + teeth when it fires, segmented swaying tentacles
+      const W = [0.96, 0.95, 0.93], W2 = [0.86, 0.85, 0.84], W3 = [0.76, 0.75, 0.75], K = [0.12, 0.1, 0.1], R = [0.75, 0.08, 0.08], TEAR = [0.68, 0.78, 0.92], open = m.charge > 0 || m.hit > 0, T = G.t * 2 + m.phase;
       box([0, 1.6, 0], [1, 1, 1], W);
-      for (const [x, y] of [[-0.6, 0.3], [0.5, -0.2], [-0.2, -0.7], [0.7, 0.6]]) box([x, 1.6 + y, -1.005], [0.12, 0.05, 0.004], W2); // little cracks on the back
+      for (let k = 0; k < 7; k++) { const a = ((k * 37) % 17) / 17 * 1.6 - 0.8, b = ((k * 53) % 13) / 13 * 1.6 - 0.8, w = 0.08 + (k % 3) * 0.05, h = 0.06 + (k % 2) * 0.06;
+        box([a, 1.6 + b, -1.005], [w, h, 0.004], k % 2 ? W2 : W3); box([1.005, 1.6 + b * 0.9, a], [0.004, h, w], k % 2 ? W3 : W2); box([-1.005, 1.6 - b * 0.9, -a], [0.004, h, w], W2);
+        box([a, 2.605, b], [w, 0.004, h * 1.3], W2); if (k < 4) box([a * 0.9, 1.6 + Math.abs(b) * 0.5 + 0.35, 1.005], [w * 0.6, h * 0.6, 0.004], W2); }
+      for (const y of [-0.5, 0.5]) { box([1.006, 1.6 + y, 0], [0.003, 0.006, 0.95], W3); box([-1.006, 1.6 + y, 0], [0.003, 0.006, 0.95], W3); box([0, 1.6 + y, -1.006], [0.95, 0.006, 0.003], W3); }
       for (const sx of [1, -1]) {
-        if (open) { box([sx * 0.42, 1.95, 1.005], [0.2, 0.08, 0.004], K); box([sx * 0.42, 1.93, 1.009], [0.06, 0.05, 0.004], R); }
-        else { box([sx * 0.42, 1.95, 1.005], [0.2, 0.025, 0.004], [0.45, 0.45, 0.47]); box([sx * 0.42, 1.68, 1.005], [0.05, 0.16, 0.004], [0.7, 0.72, 0.78]); } // closed eyes... crying!
+        if (open) { box([sx * 0.42, 1.95, 1.005], [0.21, 0.09, 0.004], K); box([sx * 0.42, 1.93, 1.009], [0.07, 0.055, 0.004], R); box([sx * 0.38, 1.97, 1.012], [0.02, 0.02, 0.002], [1, 0.7, 0.6]);
+          box([sx * 0.3, 2.08, 1.006], [0.11, 0.028, 0.004], K); box([sx * 0.52, 2.11, 1.006], [0.11, 0.028, 0.004], K); }
+        else { box([sx * 0.42, 1.95, 1.005], [0.2, 0.025, 0.004], [0.45, 0.45, 0.47]); box([sx * 0.42, 1.68, 1.005], [0.05, 0.16, 0.004], TEAR); box([sx * 0.42, 1.45, 1.006], [0.035, 0.07, 0.004], TEAR);
+          box([sx * 0.3, 2.04, 1.006], [0.1, 0.02, 0.004], W3); box([sx * 0.52, 2.01, 1.006], [0.1, 0.02, 0.004], W3); }   // sad brows + tear streaks
       }
-      if (open) box([0, 1.25, 1.005], [0.32, 0.22, 0.004], K); else box([0, 1.32, 1.005], [0.18, 0.05, 0.004], [0.4, 0.38, 0.38]);
-      let i = 0; for (const tx of [-0.6, 0, 0.6]) for (const tz of [-0.6, 0, 0.6]) { const len = 0.5 + ((i * 37) % 7) / 10, sway = Math.sin(T + i * 1.3) * 0.12; box([tx + sway, 0.6 - len, tz + Math.cos(T * 0.8 + i) * 0.08], [0.09, len, 0.09], i % 2 ? W : W2); i++; }
+      if (open) { box([0, 1.22, 1.005], [0.34, 0.24, 0.004], K); box([0, 1.07, 1.008], [0.2, 0.06, 0.004], R);
+        for (let k = 0; k < 4; k++) box([-0.24 + k * 0.16, 1.43, 1.009], [0.04, 0.035, 0.004], W); for (let k = 0; k < 3; k++) box([-0.16 + k * 0.16, 1.02, 1.009], [0.035, 0.03, 0.004], W); }
+      else { box([0, 1.32, 1.005], [0.18, 0.04, 0.004], [0.4, 0.38, 0.38]); for (const sx of [1, -1]) box([sx * 0.21, 1.27, 1.005], [0.045, 0.04, 0.004], [0.4, 0.38, 0.38]); }
+      let i = 0; for (const tx of [-0.6, 0, 0.6]) for (const tz of [-0.6, 0, 0.6]) {
+        const len = 0.5 + ((i * 37) % 7) / 10, sl = len * 2 / 3; let px = tx, py = 0.6, pz = tz;
+        for (let j = 0; j < 3; j++) { const sway = Math.sin(T + i * 1.3 - j * 0.7) * 0.07 * (j + 1), swz = Math.cos(T * 0.8 + i - j * 0.6) * 0.05 * (j + 1), w = 0.095 - j * 0.015;
+          box([px + sway, py - sl / 2, pz + swz], [w, sl / 2, w], j === 2 ? W3 : (i + j) % 2 ? W : W2); box([px + sway, py - 0.02, pz + swz], [w + 0.006, 0.012, w + 0.006], W3); py -= sl; }
+        i++; }
       if (Math.random() < 0.04 && FX.length < 250) FX.push({ x: m.x + (Math.random() - 0.5) * 0.6, y: m.y + 1.6, z: m.z + (Math.random() - 0.5) * 0.6, vx: 0, vy: -1, vz: 0, t: 0, life: 0.8, col: [0.75, 0.85, 1], s: 0.05 }); // tears
     } else if (m.type === 'piglin') {
-      const P = [0.93, 0.62, 0.58], PD = [0.8, 0.47, 0.44], B = [0.45, 0.28, 0.15], Gd = [1, 0.82, 0.25], K = [0.06, 0.05, 0.05], ang = m.angry;
-      for (const sx of [1, -1]) { box([sx * 0.11, 0.38, sx * sw * 0.15], [0.1, 0.38, 0.11], P); box([sx * 0.11, 0.06, sx * sw * 0.15 + 0.02], [0.105, 0.06, 0.12], B); }
-      box([0, 1.1, 0], [0.25, 0.35, 0.14], P); box([0, 0.83, 0.01], [0.26, 0.11, 0.15], B); box([0, 0.94, 0.01], [0.26, 0.025, 0.155], Gd);
-      for (const sx of [1, -1]) box([sx * 0.34, 1.1, -sx * sw * 0.12 + (ang ? 0.15 : 0)], [0.09, 0.33, 0.09], P);
-      if (m.gold) { box([0.34, 0.76, 0.32], [0.03, 0.03, 0.32], Gd); box([0.34, 0.76, 0.02], [0.08, 0.03, 0.03], [0.6, 0.45, 0.15]); }
-      box([0, 1.72, 0.01], [0.27, 0.24, 0.24], P); box([0, 1.66, 0.27], [0.11, 0.08, 0.05], PD);
-      for (const sx of [1, -1]) { box([sx * 0.045, 1.66, 0.322], [0.02, 0.03, 0.004], K); box([sx * 0.12, 1.79, 0.252], [0.05, 0.035, 0.004], [1, 1, 1]); box([sx * 0.1, 1.79, 0.256], [0.025, 0.03, 0.004], ang ? [0.85, 0.05, 0.05] : K);
-        box([sx * 0.31, 1.76, 0], [0.04, 0.12, 0.07], PD); box([sx * 0.13, 1.6, 0.3], [0.018, 0.05, 0.018], [0.95, 0.92, 0.8]); }
+      // a bristly pig warrior: leather shorts and boots, gold belt + medallion, a shoulder pad, bracers, floppy ears with gold earrings, tusks, a gold tooth and a golden sword
+      const P = [0.93, 0.62, 0.58], PD = [0.8, 0.47, 0.44], PL = [0.98, 0.74, 0.7], B = [0.45, 0.28, 0.15], BD = [0.32, 0.19, 0.1], Gd = [1, 0.82, 0.25], GdD = [0.78, 0.56, 0.14], GL = [1, 0.95, 0.65], K = [0.06, 0.05, 0.05], TU = [0.95, 0.92, 0.8], BR = [0.3, 0.18, 0.12], ang = m.angry;
+      for (const sx of [1, -1]) { const x = sx * 0.11, lz = sx * sw * 0.15;
+        box([x, 0.07, lz + 0.02], [0.11, 0.07, 0.13], B); box([x, 0.015, lz + 0.02], [0.112, 0.015, 0.132], BD); box([x, 0.15, lz], [0.115, 0.02, 0.115], BD); box([x, 0.1, lz + 0.152], [0.04, 0.02, 0.006], Gd);
+        box([x, 0.34, lz], [0.1, 0.18, 0.1], P); box([x + 0.04, 0.3, lz + 0.101], [0.02, 0.02, 0.004], PD); box([x - 0.03, 0.4, lz + 0.101], [0.015, 0.015, 0.004], PD); box([x + sx * 0.101, 0.35, lz], [0.004, 0.02, 0.02], PD);
+        box([x, 0.62, lz * 0.7], [0.11, 0.12, 0.11], B); for (const [fx, fz] of [[-0.05, 0.105], [0.04, 0.105], [0, -0.105]]) box([x + fx, 0.49, lz * 0.7 + fz], [0.03, 0.02, 0.006], BD); }
+      box([0, 0.83, 0.01], [0.26, 0.07, 0.15], B); box([0, 0.88, 0.01], [0.262, 0.022, 0.152], Gd); box([0, 0.88, 0.165], [0.05, 0.04, 0.008], Gd); box([0, 0.88, 0.172], [0.025, 0.02, 0.004], GdD);
+      box([0, 0.73, 0.16], [0.1, 0.09, 0.006], BD);
+      box([0, 1.15, 0], [0.25, 0.3, 0.14], P);
+      for (let k = 0; k < 7; k++) { box([-0.2 + k * 0.066, 1.38 - k * 0.08, 0.142], [0.035, 0.03, 0.006], B); box([0.2 - k * 0.066, 1.38 - k * 0.08, -0.142], [0.035, 0.03, 0.006], B); }
+      box([0, 1.18, 0.15], [0.035, 0.035, 0.006], Gd); box([0, 1.18, 0.157], [0.015, 0.015, 0.003], GdD);
+      for (const sx of [1, -1]) box([sx * 0.1, 1.24, 0.141], [0.07, 0.005, 0.003], PD); box([0, 0.99, 0.141], [0.01, 0.01, 0.003], PD);
+      for (let k = 0; k < 6; k++) box([((k * 47) % 9 - 4) * 0.05, 0.95 + ((k * 31) % 7) * 0.07, -0.142], [0.025, 0.02, 0.004], PD);   // back bristles
+      box([0.34, 1.43, 0], [0.12, 0.05, 0.12], B); box([0.34, 1.48, 0], [0.1, 0.015, 0.1], Gd); box([0.34, 1.43, 0.122], [0.015, 0.015, 0.004], Gd);
+      for (const sx of [1, -1]) { const az = -sx * sw * 0.12 + (ang ? 0.15 : 0);
+        box([sx * 0.34, 1.1, az], [0.09, 0.33, 0.09], P); box([sx * 0.34, 0.92, az], [0.095, 0.06, 0.095], B); box([sx * 0.34, 0.97, az], [0.097, 0.01, 0.097], Gd); box([sx * 0.34, 0.8, az], [0.08, 0.04, 0.08], PD);
+        box([sx * 0.34, 1.2, az + 0.091], [0.03, 0.03, 0.004], PD); }
+      if (m.gold) { const az = (ang ? 0.15 : 0);
+        box([0.34, 0.78, az + 0.06], [0.025, 0.025, 0.07], B); box([0.34, 0.78, az - 0.02], [0.035, 0.035, 0.02], Gd); box([0.34, 0.78, az + 0.14], [0.09, 0.025, 0.02], GdD);
+        box([0.34, 0.78, az + 0.46], [0.038, 0.012, 0.3], Gd); box([0.34, 0.792, az + 0.46], [0.012, 0.004, 0.3], GL); box([0.34, 0.78, az + 0.79], [0.02, 0.01, 0.03], Gd); }
+      box([0, 1.72, 0.01], [0.27, 0.24, 0.24], P); box([0, 1.87, 0.255], [0.22, 0.03, 0.012], PD);
+      for (let k = 0; k < 5; k++) box([0, 1.98 + (k % 2) * 0.025, -0.18 + k * 0.09], [0.03, 0.035 + (k % 2) * 0.02, 0.035], BR);   // mohawk bristles
+      box([0, 1.64, 0.28], [0.12, 0.085, 0.05], PD); box([0, 1.715, 0.3], [0.1, 0.008, 0.03], PL);
+      for (const sx of [1, -1]) {
+        box([sx * 0.045, 1.65, 0.332], [0.022, 0.032, 0.004], K);
+        box([sx * 0.12, 1.79, 0.252], [0.055, 0.04, 0.004], [1, 1, 1]); box([sx * 0.1, 1.79, 0.256], [0.028, 0.034, 0.004], ang ? [0.85, 0.05, 0.05] : K); box([sx * 0.11, 1.805, 0.259], [0.008, 0.008, 0.002], [1, 1, 1]);
+        box([sx * 0.13, 1.6, 0.3], [0.018, 0.055, 0.018], TU); box([sx * 0.13, 1.66, 0.3], [0.012, 0.015, 0.012], [1, 1, 0.95]);
+        box([sx * 0.31, 1.76, 0], [0.04, 0.12, 0.08], PD); box([sx * 0.35, 1.62, 0.02], [0.03, 0.06, 0.07], PD); box([sx * 0.36, 1.53, 0.03], [0.02, 0.02, 0.02], Gd);
+        for (const [cx, cy] of [[0.2, 1.62], [0.22, 1.67], [0.18, 1.58]]) box([sx * cx, cy, 0.252], [0.008, 0.008, 0.003], PD);
+      }
+      box([0, 1.55, 0.252], [0.12, 0.008, 0.004], K); box([0.04, 1.56, 0.256], [0.012, 0.012, 0.004], Gd);   // mouth + a gold tooth
       if (m.barter > 0) box([0.2, 1.3, 0.3], [0.08, 0.05, 0.12], Gd, 3);
     } else if (m.type === 'hoglin') {
-      const H = [0.64, 0.42, 0.36], HD = [0.5, 0.31, 0.27], M = [0.88, 0.78, 0.52], N = [0.88, 0.58, 0.52];
-      for (const [sx, sz, p] of [[1, 1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1]]) box([sx * 0.3, 0.3, sz * 0.5 + sw * p * 0.15], [0.12, 0.3, 0.12], HD);
-      box([0, 0.95, 0], [0.45, 0.38, 0.75], H); box([0, 1.4, -0.05], [0.15, 0.12, 0.62], M);
-      box([0, 0.9, 0.92], [0.34, 0.3, 0.28], H); box([0, 0.78, 1.22], [0.2, 0.14, 0.06], N);
-      for (const sx of [1, -1]) { box([sx * 0.2, 0.98, 1.21], [0.035, 0.13, 0.035], [0.95, 0.92, 0.82]); box([sx * 0.16, 1.02, 1.2], [0.04, 0.03, 0.004], [0.1, 0.05, 0.05]); box([sx * 0.38, 1.12, 0.8], [0.04, 0.12, 0.1], HD); }
+      // a huge angry boar: hooves, a spiky tan mane all down its back, scars, beady eyes, a flat snout and giant curved tusks
+      const H = [0.64, 0.42, 0.36], HD = [0.5, 0.31, 0.27], HL = [0.72, 0.5, 0.43], M = [0.88, 0.78, 0.52], MD = [0.72, 0.62, 0.38], N = [0.88, 0.58, 0.52], ND = [0.7, 0.42, 0.38], HOOF = [0.22, 0.18, 0.16], TU = [0.95, 0.92, 0.82], TUL = [1, 0.98, 0.92], K = [0.08, 0.05, 0.05], SCAR = [0.86, 0.6, 0.55];
+      for (const [sx, sz, p] of [[1, 1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1]]) { const x = sx * 0.3, z = sz * 0.5 + sw * p * 0.15;
+        box([x, 0.33, z], [0.12, 0.28, 0.12], HD); box([x, 0.04, z + 0.01], [0.125, 0.04, 0.13], HOOF); box([x, 0.04, z + 0.141], [0.008, 0.035, 0.004], K);
+        box([x, 0.58, z], [0.135, 0.05, 0.135], H); box([x, 0.15, z - 0.125], [0.03, 0.03, 0.01], HOOF); }
+      box([0, 0.95, 0], [0.45, 0.38, 0.75], H); box([0, 0.585, 0], [0.38, 0.04, 0.65], HL);
+      for (let k = 0; k < 10; k++) box([0, 1.36 + (k % 2) * 0.05, -0.65 + k * 0.14], [0.13, 0.08 + (k % 3) * 0.03, 0.06], k % 2 ? M : MD);
+      for (const sx of [1, -1]) for (let k = 0; k < 6; k++) box([sx * (0.3 + (k % 2) * 0.05), 1.3 - (k % 2) * 0.04, -0.55 + k * 0.22], [0.07, 0.06, 0.06], k % 2 ? MD : M);
+      for (const sx of [1, -1]) { for (let k = 0; k < 4; k++) box([sx * 0.452, 0.8 + ((k * 13) % 5) * 0.08, -0.5 + k * 0.3], [0.004, 0.06, 0.08], HD);
+        box([sx * 0.453, 1.0, 0.15], [0.004, 0.012, 0.18], SCAR); box([sx * 0.453, 0.96, 0.05], [0.004, 0.012, 0.12], SCAR); }
+      box([0, 1.12, -0.78], [0.03, 0.12, 0.03], HD); box([0, 0.99, -0.8], [0.05, 0.05, 0.05], M);
+      box([0, 0.9, 0.92], [0.34, 0.3, 0.28], H); box([0, 1.22, 0.85], [0.2, 0.06, 0.15], M); box([0, 1.1, 1.205], [0.3, 0.025, 0.012], HD);
+      for (const sx of [1, -1]) {
+        box([sx * 0.4, 1.12, 0.8], [0.08, 0.04, 0.12], HD); box([sx * 0.43, 1.15, 0.8], [0.04, 0.008, 0.08], N);
+        box([sx * 0.2, 1.03, 1.205], [0.045, 0.03, 0.004], K); box([sx * 0.19, 1.04, 1.209], [0.012, 0.01, 0.002], [0.9, 0.9, 0.85]);
+        box([sx * 0.08, 0.81, 1.27], [0.035, 0.045, 0.004], K);
+        box([sx * 0.25, 0.92, 1.2], [0.04, 0.13, 0.04], TU); box([sx * 0.275, 1.07, 1.23], [0.035, 0.05, 0.035], TU); box([sx * 0.3, 1.13, 1.255], [0.024, 0.024, 0.024], TUL);
+      }
+      box([0, 0.8, 1.235], [0.22, 0.15, 0.04], N); box([0, 0.95, 1.21], [0.18, 0.006, 0.03], ND);
+      box([0, 0.65, 1.04], [0.27, 0.05, 0.18], HD); for (let k = 0; k < 4; k++) box([-0.15 + k * 0.1, 0.71, 1.2], [0.02, 0.02, 0.01], TU);
     } else if (m.type === 'magma') {
       const k = (m.size || 2) * 0.5, D = [0.28, 0.08, 0.05], O = [1, 0.55, 0.12], squish = m.vy > 0.5 ? 0.25 : 0;
       const bx = (c, h, col, mat) => box([c[0] * k, c[1] * k, c[2] * k], [h[0] * k, h[1] * k, h[2] * k], col, mat);
@@ -7312,19 +7580,61 @@ const Survival = {
       for (const sx of [1, -1]) { bx([sx * 0.2, 1.06 + squish * 2, 0.505], [0.11, 0.06, 0.004], [1, 0.85, 0.2], 3); bx([sx * 0.18, 1.06 + squish * 2, 0.509], [0.04, 0.04, 0.004], [0.4, 0.05, 0.02]); }
     } else
     if (m.type === 'zombie') {
-      const SK = [0.36, 0.62, 0.32], SKD = sh(SK, 0.72), SH = [0.16, 0.58, 0.6], SHD = sh(SH, 0.7), PA = [0.26, 0.22, 0.56], PAD = sh(PA, 0.7);
-      for (const s2 of [1, -1]) { box([s2 * 0.12, 0.36, sw * 0.4 * s2], [0.1, 0.36, 0.1], PA); box([s2 * 0.12, 0.05, sw * 0.4 * s2 + 0.02], [0.105, 0.05, 0.12], [0.28, 0.2, 0.14]);
-        box([s2 * 0.12, 0.5, sw * 0.4 * s2 + 0.101], [0.05, 0.05, 0.004], PAD); }                                       // shoes + knee patches
-      box([0, 0.74, 0], [0.26, 0.04, 0.14], [0.3, 0.2, 0.12]);                                                          // belt
-      box([0, 1.07, 0], [0.25, 0.34, 0.13], SH); box([0, 1.0, 0.132], [0.12, 0.2, 0.004], SHD);
-      for (let k = 0; k < 6; k++) box([-0.21 + k * 0.085, 0.76 + (k % 2) * 0.025, 0.12], [0.04, 0.03, 0.02], SH);      // ripped shirt hem
-      box([0.12, 1.2, 0.132], [0.05, 0.04, 0.004], SK);                                                                  // hole
-      const reach = Math.sin(T * 3) * 0.04;
-      for (const s2 of [1, -1]) { box([s2 * 0.34, 1.32 + reach * s2, 0.26], [0.085, 0.085, 0.3], SK); box([s2 * 0.34, 1.32 + reach * s2, 0.06], [0.095, 0.095, 0.1], SH);
-        box([s2 * 0.34, 1.36 + reach * s2, 0.57], [0.04, 0.03, 0.02], SKD); }
-      box([0, 1.64, 0], [0.22, 0.22, 0.22], SK); box([0, 1.85, -0.02], [0.225, 0.03, 0.2], SKD); box([0.12, 1.74, 0.222], [0.06, 0.05, 0.004], SKD);
-      for (const s2 of [1, -1]) { box([s2 * 0.09, 1.68, 0.224], [0.055, 0.04, 0.004], [0.05, 0.08, 0.04]); box([s2 * 0.09, 1.68, 0.228], [0.022, 0.018, 0.004], [0.8, 0.95, 0.4], 3); }   // dark sockets, glowing eyes
-      box([0, 1.52, 0.224], [0.09, 0.03, 0.004], [0.12, 0.18, 0.1]); for (let k = -1; k <= 1; k++) box([k * 0.05, 1.54, 0.228], [0.012, 0.012, 0.004], [0.85, 0.85, 0.7]);
+      // a shambling zombie: ripped jeans showing green skin, one shoe and one bare foot, a rope belt, a torn shirt with ribs showing,
+      // outstretched arms with torn sleeves and bony fingers, a lumpy head with sunken glowing eyes, a crooked jaw, stitches, hair tufts and flies
+      const SK = [0.36, 0.62, 0.32], SKD = sh(SK, 0.72), SKL = [0.46, 0.72, 0.4], SH = [0.16, 0.58, 0.6], SHD = sh(SH, 0.7), SHL = [0.24, 0.68, 0.7];
+      const PA = [0.26, 0.22, 0.56], PAD = sh(PA, 0.7), PAL = [0.34, 0.3, 0.66], RAW = [0.55, 0.22, 0.22], BONE = [0.88, 0.86, 0.78], DK = [0.06, 0.08, 0.05];
+      const reach = Math.sin(T * 3) * 0.04, lean = 0.05;
+      for (const s2 of [1, -1]) {
+        const x = s2 * 0.12, lz = sw * 0.4 * s2;
+        if (s2 === 1) { box([x, 0.025, lz + 0.03], [0.11, 0.025, 0.14], [0.2, 0.15, 0.1]); box([x, 0.07, lz + 0.02], [0.105, 0.03, 0.13], [0.32, 0.22, 0.14]); box([x, 0.065, lz + 0.155], [0.07, 0.02, 0.02], DK); }
+        else { box([x, 0.04, lz + 0.03], [0.1, 0.04, 0.12], SK); for (let k = -1; k <= 1; k++) box([x + k * 0.05, 0.03, lz + 0.16], [0.018, 0.025, 0.025], SKD); }
+        box([x, 0.34, lz], [0.1, 0.25, 0.1], PA);
+        box([x, 0.12, lz], [0.104, 0.04, 0.104], PAD);
+        for (const [hy2, hz] of [[0.18, 0.101], [0.32, -0.101]]) box([x, hy2, lz + hz], [0.035, 0.025, 0.004], DK);
+        box([x - s2 * 0.02, 0.48, lz + 0.102], [0.05, 0.045, 0.006], SK); box([x - s2 * 0.02, 0.48, lz + 0.106], [0.04, 0.004, 0.004], PAL);
+        box([x + s2 * 0.101, 0.34, lz], [0.004, 0.25, 0.01], PAD);
+        for (let k = 0; k < 3; k++) box([x - 0.06 + k * 0.06, 0.08, lz + 0.1], [0.012, 0.03 + (k % 2) * 0.02, 0.006], PA);
+      }
+      box([0, 0.66, 0], [0.24, 0.08, 0.12], PA);
+      box([0, 0.75, 0], [0.252, 0.02, 0.132], [0.62, 0.52, 0.32]); box([0.12, 0.72, 0.135], [0.015, 0.05, 0.01], [0.62, 0.52, 0.32]); box([0.12, 0.68, 0.138], [0.02, 0.012, 0.012], [0.55, 0.45, 0.28]);
+      box([0, 1.06, lean], [0.24, 0.3, 0.12], SH);
+      box([0, 1.03, lean + 0.123], [0.09, 0.22, 0.004], SHD); box([0, 1.33, lean + 0.115], [0.1, 0.03, 0.02], SHL);
+      for (let k = 0; k < 7; k++) box([-0.21 + k * 0.07, 0.77 + (k % 3) * 0.02, lean + 0.11], [0.033, 0.03 + (k % 2) * 0.02, 0.02], k % 2 ? SH : SHD);
+      box([-0.11, 1.02, lean + 0.124], [0.075, 0.1, 0.004], RAW); for (let k = 0; k < 4; k++) box([-0.11, 0.95 + k * 0.045, lean + 0.13], [0.065, 0.01, 0.008], BONE);
+      box([0.13, 1.17, lean + 0.124], [0.055, 0.045, 0.004], SK); box([0.13, 1.17, lean + 0.128], [0.04, 0.004, 0.004], SKD);
+      for (let k = 0; k < 3; k++) box([0.05 + k * 0.03, 0.92 - k * 0.03, lean + 0.126], [0.01, 0.04, 0.004], [0.45, 0.12, 0.12]);
+      box([0, 1.02, lean - 0.123], [0.12, 0.08, 0.004], SK);
+      for (const s2 of [1, -1]) {
+        const ay = 1.3 + reach * s2;
+        box([s2 * 0.34, ay, lean + 0.04], [0.1, 0.1, 0.12], SH);
+        for (let k = 0; k < 3; k++) box([s2 * 0.34 + (k - 1) * 0.05, ay - 0.08 + (k % 2) * 0.03, lean + 0.17], [0.024, 0.035, 0.025], SHD);
+        box([s2 * 0.34, ay, lean + 0.33], [0.085, 0.085, 0.18], SK);
+        box([s2 * 0.34, ay + 0.086, lean + 0.32], [0.05, 0.004, 0.06], SKD); box([s2 * 0.34 + s2 * 0.086, ay - 0.02, lean + 0.38], [0.004, 0.04, 0.05], RAW);
+        for (let k = -1; k <= 1; k++) box([s2 * 0.34 + k * 0.045, ay - 0.01, lean + 0.56], [0.016, 0.018, 0.05], k ? SKD : SK);
+        box([s2 * 0.34 - s2 * 0.075, ay + 0.03, lean + 0.52], [0.018, 0.02, 0.04], SKD);
+      }
+      const hy = 1.64, hz = lean + 0.03, tilt = Math.sin(T * 1.3) * 0.015;
+      box([tilt, hy, hz], [0.22, 0.22, 0.22], SK);
+      box([0.12 + tilt, 1.75, hz + 0.222], [0.06, 0.05, 0.004], SKD); box([-0.16 + tilt, 1.8, hz + 0.1], [0.06, 0.04, 0.12], SKL);
+      for (const s2 of [1, -1]) {
+        box([s2 * 0.09 + tilt, 1.69, hz + 0.224], [0.058, 0.045, 0.006], [0.05, 0.08, 0.04]);
+        box([s2 * 0.09 + tilt, 1.69, hz + 0.229], [0.024, 0.02, 0.004], [0.8, 0.95, 0.4], 3);
+        box([s2 * 0.09 + tilt, 1.75, hz + 0.232], [0.065, 0.014, 0.014], SKD);
+      }
+      box([0.225 + tilt, hy, hz], [0.02, 0.06, 0.04], SK); box([-0.226 + tilt, hy, hz], [0.008, 0.04, 0.03], RAW);
+      box([tilt, 1.62, hz + 0.228], [0.022, 0.018, 0.006], DK);
+      const jaw = Math.max(0, Math.sin(T * 2.2)) * 0.025;
+      box([0.02 + tilt, 1.5 - jaw, hz + 0.03], [0.19, 0.05, 0.19], SKD); box([0.02 + tilt, 1.53 - jaw * 0.5, hz + 0.222], [0.12, 0.03, 0.004], [0.12, 0.05, 0.04]);
+      for (let k = -2; k <= 2; k++) box([k * 0.045 + 0.02 + tilt, 1.555 - (k % 2 ? 0.01 : 0), hz + 0.226], [0.013, 0.016, 0.004], [0.85, 0.82, 0.6]);
+      for (let k = 0; k < 5; k++) box([-0.17 + tilt, 1.6 + k * 0.03, hz + 0.224], [0.022, 0.004, 0.004], [0.15, 0.1, 0.08]);
+      box([-0.17 + tilt, 1.66, hz + 0.224], [0.003, 0.07, 0.004], [0.25, 0.1, 0.1]);
+      for (const [hx, hzz, hh] of [[-0.14, 0.12, 0.05], [0.05, 0.16, 0.04], [0.16, -0.08, 0.06], [-0.1, -0.15, 0.05], [0.12, 0.08, 0.035]]) box([hx + tilt, 1.86 + hh * 0.5, hz + hzz], [0.035, hh, 0.035], [0.2, 0.25, 0.14]);
+      box([0.08 + tilt, 1.47 - jaw, hz + 0.21], [0.008, 0.035 + Math.sin(T * 2) * 0.01, 0.008], [0.7, 0.85, 0.6]);
+      box([0.1 + tilt, 1.82, hz + 0.18], [0.05, 0.02, 0.04], RAW); box([0.1 + tilt, 1.825, hz + 0.21], [0.03, 0.006, 0.01], [0.35, 0.08, 0.08]);
+      for (const [tx, ty, tz2, tl] of [[0.15, 0.78, 0.13, 0.05], [-0.06, 0.76, 0.13, 0.07], [0.2, 0.8, -0.1, 0.06]]) box([tx, ty - tl * 0.5, lean + tz2], [0.004, tl * 0.5, 0.004], SHD);
+      for (let k = 0; k < 4; k++) { const a = T * (3 + k * 0.7) + k * 1.7, r = 0.3 + k * 0.06; box([Math.cos(a) * r, 1.75 + Math.sin(a * 1.9) * 0.15, hz + Math.sin(a) * r], [0.012, 0.012, 0.012], DK);
+        box([Math.cos(a) * r, 1.765 + Math.sin(a * 1.9) * 0.15, hz + Math.sin(a) * r], [0.014, 0.003, 0.006], [0.7, 0.75, 0.8]); }
     } else if (m.type === 'skeleton') {
       const BN = [0.88, 0.88, 0.84], BD = sh(BN, 0.72), DK = [0.12, 0.12, 0.13];
       for (const s2 of [1, -1]) { box([s2 * 0.1, 0.38, sw * 0.4 * s2], [0.04, 0.38, 0.04], BN); box([s2 * 0.1, 0.4, sw * 0.4 * s2], [0.055, 0.04, 0.055], BD); box([s2 * 0.1, 0.03, sw * 0.4 * s2 + 0.03], [0.05, 0.03, 0.08], BN); }   // knees + feet
@@ -7342,6 +7652,14 @@ const Survival = {
       for (const s2 of [1, -1]) { box([s2 * 0.085, 1.71, 0.212], [0.055, 0.05, 0.004], DK); box([s2 * 0.085, 1.71, 0.216], [0.012, 0.012, 0.004], [0.9, 0.2, 0.15], 3); }
       box([0, 1.62, 0.212], [0.02, 0.03, 0.004], DK);
       const jaw = Math.max(0, Math.sin(T * 7)) * 0.03; box([0, 1.5 - jaw, 0.03], [0.17, 0.04, 0.18], BN); for (let k = -2; k <= 2; k++) box([k * 0.045, 1.535 - jaw * 0.5, 0.212], [0.015, 0.02, 0.004], DK);
+      for (const s2 of [1, -1]) { box([s2 * 0.1, 0.42, sw * 0.4 * s2 + 0.04], [0.035, 0.03, 0.015], sh(BN, 1.08));   // kneecaps
+        box([s2 * 0.13, 0.8, 0.02], [0.05, 0.035, 0.05], BN); box([s2 * 0.2, 1.36, 0], [0.05, 0.04, 0.05], BN);       // hip bones + shoulders
+        for (let k = 0; k < 3; k++) box([s2 * 0.1 + (k - 1) * 0.03, 0.03, sw * 0.4 * s2 + 0.1], [0.01, 0.012, 0.02], BN);   // toe bones
+        box([s2 * 0.15, 1.62, 0.205], [0.04, 0.02, 0.012], sh(BN, 1.06)); }                                             // cheekbones
+      for (let k = 0; k < 3; k++) box([-0.28 + (k - 1) * 0.02, 0.83, 0.05], [0.007, 0.03, 0.007], BN);                  // finger bones
+      box([0.28, 1.28, 0.53], [0.035, 0.03, 0.03], BN);                                                                  // the hand on the bow
+      box([0.1, 1.8, 0.212], [0.004, 0.05, 0.004], BD); box([0.12, 1.77, 0.212], [0.02, 0.004, 0.004], BD); box([-0.14, 1.75, 0.212], [0.004, 0.035, 0.004], BD);   // skull cracks
+      for (let k = 0; k < 4; k++) box([0, 0.83 + k * 0.06, -0.05], [0.045, 0.012, 0.04], BD);                            // spine knobs
     } else if (m.type === 'creeper') {
       const GR = F([0.36, 0.74, 0.3]), GD = F([0.26, 0.55, 0.22]), GL = F([0.5, 0.85, 0.42]), FC = [0.05, 0.09, 0.05];
       for (const [x, z] of [[0.12, 0.2], [-0.12, 0.2], [0.12, -0.2], [-0.12, -0.2]]) { box([x, 0.14, z + sw * 0.15 * Math.sign(z)], [0.1, 0.14, 0.1], GD); box([x, 0.02, z + sw * 0.15 * Math.sign(z) + 0.05 * Math.sign(z)], [0.1, 0.02, 0.06], sh(GD, 0.7)); }
@@ -7354,17 +7672,31 @@ const Survival = {
       for (const [px, py, c2] of [[0.14, 1.6, 1], [-0.15, 1.25, 0], [0.16, 1.27, 1], [-0.12, 1.6, 0]]) box([px, py, 0.224 + swell], [0.035, 0.035, 0.004], c2 ? GL : GD);
       for (const s2 of [1, -1]) box([s2 * 0.1, 1.5, 0.226 + swell], [0.05, 0.05, 0.004], FC);
       box([0, 1.37, 0.226 + swell], [0.05, 0.08, 0.004], FC); for (const s2 of [1, -1]) box([s2 * 0.07, 1.31, 0.226 + swell], [0.03, 0.06, 0.004], FC);
+      for (const s2 of [1, -1]) { box([s2 * 0.1, 1.5, 0.218 + swell], [0.035, 0.035, 0.012], [0.02, 0.04, 0.02]); }   // eye holes go deeper
+      box([0, 1.36, 0.218 + swell], [0.035, 0.06, 0.012], [0.02, 0.04, 0.02]);
+      for (const [x, z] of [[0.12, 0.2], [-0.12, 0.2], [0.12, -0.2], [-0.12, -0.2]]) for (let k = -1; k <= 1; k++) box([x + k * 0.06, 0.02, z + 0.1 * Math.sign(z) + sw * 0.15 * Math.sign(z)], [0.02, 0.02, 0.025], sh(GD, 0.8));   // toes
+      for (let k = 0; k < 10; k++) { const px = ((k * 53) % 9 - 4) * 0.045, py = 0.42 + ((k * 29) % 13) * 0.065; box([px, py, 0.134 + swell], [0.02, 0.02, 0.004], k % 2 ? GL : GD); box([0.204 + swell, py + 0.03, px], [0.004, 0.02, 0.02], k % 2 ? GD : GL); }   // extra camo pixels
+      if (m.fuse != null) box([0, 1.66, 0], [0.04, 0.03, 0.04], [1, 0.9, 0.6], 3);                                        // about to blow!
     } else if (m.type === 'blaze') {
-      const t = G.t * 3 + m.phase, Y = [1, 0.75, 0.2], O = [1, 0.5, 0.1];
+      // a fire spirit: a glowing pixel-spotted head with a flame crown, mean eyes and teeth, a cracked lava core, and three rings of spinning rods with hot tips
+      const t = G.t * 3 + m.phase, Y = [1, 0.75, 0.2], Y2 = [0.95, 0.62, 0.12], O = [1, 0.5, 0.1], DK = [0.25, 0.06, 0.02], BR = [0.55, 0.3, 0.08], LV = [1, 0.4, 0.05];
       box([0, 1.4, 0], [0.2, 0.2, 0.2], Y, 3); box([0, 1.58, 0], [0.205, 0.03, 0.205], O, 3);
-      for (const s2 of [1, -1]) { box([s2 * 0.09, 1.43, 0.204], [0.05, 0.03, 0.004], [0.25, 0.06, 0.02]); box([s2 * 0.09, 1.49, 0.204], [0.06, 0.012, 0.004], [0.55, 0.2, 0.05]); }
-      box([0, 1.3, 0.204], [0.08, 0.02, 0.004], [0.4, 0.12, 0.03]);
-      box([0, 0.85, 0], [0.07, 0.35, 0.07], [0.55, 0.3, 0.08]);
+      for (let k = 0; k < 8; k++) { const a = ((k * 29) % 11) / 11 * 0.3 - 0.15, b = ((k * 17) % 7) / 7 * 0.3 - 0.15;
+        box([a, 1.4 + b, -0.203], [0.025, 0.025, 0.003], Y2, 3); box([0.203, 1.4 + b, a], [0.003, 0.025, 0.025], Y2, 3); box([-0.203, 1.4 - b, -a], [0.003, 0.025, 0.025], Y2, 3); }
+      for (const s2 of [1, -1]) { box([s2 * 0.09, 1.43, 0.204], [0.05, 0.03, 0.004], DK); box([s2 * 0.08, 1.43, 0.208], [0.015, 0.015, 0.002], [1, 0.95, 0.7], 3);
+        box([s2 * 0.11, 1.495, 0.204], [0.06, 0.012, 0.004], [0.55, 0.2, 0.05]); box([s2 * 0.05, 1.48, 0.204], [0.02, 0.012, 0.004], [0.55, 0.2, 0.05]); }
+      box([0, 1.3, 0.204], [0.09, 0.025, 0.004], [0.4, 0.12, 0.03]); for (const s2 of [-0.06, 0, 0.06]) box([s2, 1.315, 0.207], [0.012, 0.01, 0.002], [1, 0.9, 0.6], 3);
+      for (let k = 0; k < 5; k++) { const fl = 0.05 + Math.abs(Math.sin(t * 2.3 + k * 1.7)) * 0.08; box([-0.14 + k * 0.07, 1.61 + fl, ((k * 7) % 3 - 1) * 0.08], [0.03, fl, 0.03], k % 2 ? Y : O, 3); }   // flame crown
+      for (let k = 0; k < 5; k++) { box([0, 0.55 + k * 0.13, 0], [0.075 - k * 0.003, 0.055, 0.075 - k * 0.003], k % 2 ? BR : DK); box([0, 0.55 + k * 0.13, 0.076], [0.03, 0.01, 0.003], LV, 3); box([0.076, 0.58 + k * 0.13, 0], [0.003, 0.012, 0.025], LV, 3); }
       for (let i = 0; i < 12; i++) {
         const ring = i < 4 ? 0 : i < 8 ? 1 : 2, a = t * (ring === 1 ? -1.3 : ring === 2 ? 0.8 : 1) + i * Math.PI / 2 + ring * 0.4, r = [0.42, 0.32, 0.22][ring], y = [1.05, 0.6, 0.25][ring];
-        pushBox(V, I, [m.x + Math.cos(a) * r, m.y + y + Math.sin(t * 2 + i) * 0.04, m.z + Math.sin(a) * r], [0, 0, 0], [0.045, 0.17, 0.045], C(i % 2 ? Y : O), 0, 3);
+        const cx = m.x + Math.cos(a) * r, cz = m.z + Math.sin(a) * r, cy = m.y + y + Math.sin(t * 2 + i) * 0.04;
+        pushBox(V, I, [cx, cy, cz], [0, -0.04, 0], [0.045, 0.13, 0.045], C(i % 2 ? Y : O), 0, 3);
+        pushBox(V, I, [cx, cy, cz], [0, 0.14, 0], [0.035, 0.035, 0.035], C([1, 0.95, 0.6]), 0, 3);
+        pushBox(V, I, [cx, cy, cz], [0, -0.17, 0], [0.04, 0.02, 0.04], C(BR), 0, 0);
       }
       if (Math.random() < 0.15 && FX.length < 250) FX.push({ x: m.x + (Math.random() - 0.5) * 0.6, y: m.y + 0.6 + Math.random(), z: m.z + (Math.random() - 0.5) * 0.6, vx: 0, vy: 1.2, vz: 0, t: 0, life: 0.9, col: [0.25, 0.22, 0.22], s: 0.06 });
+      if (Math.random() < 0.08 && FX.length < 250) FX.push({ x: m.x + (Math.random() - 0.5) * 0.3, y: m.y + 1.7, z: m.z + (Math.random() - 0.5) * 0.3, vx: 0, vy: 1.6, vz: 0, t: 0, life: 0.5, col: [1, 0.7, 0.2], s: 0.04 });
     }
   },
   board() {
@@ -7388,6 +7720,7 @@ const PAL = [
   { name: 'Wool & logs', ids: [23, 24, 25, 26, 27, 5, 29, 30, 7] },   // logs instead of purple wool
   { name: 'Nature & stone', ids: [1, 2, 3, 8, 9, 5, 6, 12, 31] },
   { name: 'Glow & magic', ids: [21, 22, 13, 14, 15, 16, 4, 20, 10] },
+  { name: 'Fun & fancy', ids: [64, 42, 49, 52, 56, 59, 11, 35, 34] },
 ];
 const FANCY = { 21: 'Glowing gold', 22: 'Glowing green', 13: 'Purple magic', 14: 'Teal magic', 15: 'Lava glow', 16: 'Pink magic', 4: 'Water', 20: 'Diamond ore', 10: 'Gold block', 11: 'Obsidian' };
 const bName = (id) => FANCY[id] || (BLOCK[id] ? BLOCK[id][0] : sName(id));
@@ -8018,7 +8351,7 @@ function vox(t, f0, f1, len, vol, formant, type, dest, q) {
 }
 // hand-made recipes: layered, so every sound has a thump, a body and a sparkle
 let breakMat = null; // blockBurst() tells us what just broke, so break sounds match the block
-const MAT = (id) => id === 1 || id === 2 || id === 6 || id === 38 || id === 40 || id === 39 ? 'grass' : id === 5 || id === 7 || id === 41 || id === 37 || id === 36 ? 'wood' : id === 12 ? 'sand' : id === 34 ? 'snow' : id === 35 ? 'glass' : id >= 23 && id <= 30 ? 'wool' : id === 4 ? 'water' : 'stone';
+const MAT = (id) => id === 1 || id === 2 || id === 6 || id === 38 || id === 40 || id === 39 ? 'grass' : id === 5 || id === 7 || id === 41 || id === 37 || id === 36 ? 'wood' : id === 12 ? 'sand' : id === 34 ? 'snow' : id === 35 ? 'glass' : id >= 23 && id <= 30 ? 'wool' : id === 4 ? 'water' : id === 64 ? 'poop' : 'stone';
 const REC = {
   break(t) {
     const m = breakMat && performance.now() - breakMat.at < 80 ? MAT(breakMat.id) : 'stone';
@@ -8026,6 +8359,7 @@ const REC = {
     else if (m === 'grass' || m === 'sand' || m === 'snow') { noise(t, 0.16, m === 'sand' ? 2200 : 800, 0.6); noise(t + 0.02, 0.1, 3500, 0.2); tone(t, 120, 70, 0.08, 0.15, 'sine'); }
     else if (m === 'glass') { for (let i = 0; i < 6; i++) tone(t + i * 0.025, rr(2500, 5000), rr(1500, 3000), 0.12, 0.06, 'sine'); noise(t, 0.2, 6000, 0.3); }
     else if (m === 'wool') noise(t, 0.12, 500, 0.4);
+    else if (m === 'poop') { noise(t, 0.22, 380, 0.7, null, 'lowpass'); tone(t, 140, 55, 0.18, 0.35, 'sine'); noise(t + 0.05, 0.12, 900, 0.25); }
     else { noise(t, 0.14, 1100, 0.6); noise(t + 0.01, 0.05, 3200, 0.3); tone(t, 150, 60, 0.12, 0.3, 'sine'); for (let i = 1; i < 4; i++) noise(t + i * 0.04, 0.04, rr(1500, 3000), 0.15); }
   },
   place(t) { tone(t, 190, 85, 0.08, 0.32, 'sine'); noise(t, 0.05, 1300, 0.35); noise(t, 0.02, 4000, 0.1); },
@@ -8048,6 +8382,17 @@ const REC = {
   click(t) { tone(t, 1800, 1200, 0.025, 0.06, 'square'); noise(t, 0.015, 5000, 0.08); },
   arrow(t) { noise(t, 0.18, 3000, 0.25); tone(t, 1500, 400, 0.12, 0.04, 'triangle'); },
   bow(t) { tone(t, 180, 90, 0.18, 0.25, 'triangle'); noise(t, 0.1, 2000, 0.2); },
+  fart(t) {   // 💨 pffffbbbt
+    const len = rr(0.35, 0.75), f0 = rr(65, 115), o = AC.createOscillator(), lfo = AC.createOscillator(), lg = AC.createGain(), fl = AC.createBiquadFilter(), g = AC.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(f0 * 1.35, t); o.frequency.exponentialRampToValueAtTime(f0 * 0.65, t + len);
+    lfo.type = 'square'; lfo.frequency.setValueAtTime(rr(22, 34), t); lfo.frequency.linearRampToValueAtTime(rr(12, 18), t + len); lg.gain.value = f0 * 0.4; lfo.connect(lg); lg.connect(o.frequency);
+    fl.type = 'lowpass'; fl.frequency.setValueAtTime(900, t); fl.frequency.exponentialRampToValueAtTime(380, t + len); fl.Q.value = 5;
+    o.connect(fl); fl.connect(g); g.connect(OUT());
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.55, t + 0.03); g.gain.setValueAtTime(0.5, t + len * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.start(t); lfo.start(t); o.stop(t + len + 0.05); lfo.stop(t + len + 0.05);
+    noise(t, len * 0.8, 260, 0.18, null, 'lowpass');
+  },
+  katana(t) { noise(t, 0.35, 6000, 0.25, null, 'highpass'); tone(t, 2600, 3400, 0.5, 0.06, 'triangle'); tone(t + 0.01, 5200, 4800, 0.4, 0.03, 'sine'); },
   tp(t) { tone(t, 180, 900, 0.22, 0.12, 'sine'); tone(t + 0.03, 260, 1400, 0.18, 0.05, 'triangle'); noise(t, 0.25, 2600, 0.08); },
   eyeBreak(t) { noise(t, 0.3, 3200, 0.3); for (let i = 0; i < 6; i++) tone(t + i * 0.03, rr(1800, 3200), rr(900, 1600), 0.08, 0.05, 'sine'); },
   portalOpen(t) { [392, 494, 587, 784, 988].forEach((f, i) => { tone(t + i * 0.12, f, f, 1.2, 0.07, 'sine'); tone(t + i * 0.12, f * 2, f * 2, 0.8, 0.02, 'triangle'); }); noise(t, 1.8, 400, 0.15, null, 'lowpass'); },
@@ -8080,11 +8425,22 @@ function at3D(x, y, z, fn) {
   const old = PAN; PAN = f; try { fn(); } finally { PAN = old; }
 }
 function sfxAt(kind, x, y, z) { at3D(x, y, z, () => sfx(kind)); }
+// 💩 standing on a poop block: you go slow, and stepping onto a new one goes PFFFT
+const POOPS = { key: null, cd: 0 };
+function poopStep(dt) {
+  POOPS.cd -= dt;
+  const px = E.player_x(), py = E.player_y(), pz = E.player_z(), bx = Math.floor(px), by = Math.floor(py - 0.2), bz = Math.floor(pz);
+  if (!E.player_on_ground() || E.get_block(bx, by, bz) !== POOP) { POOPS.key = null; return false; }
+  const k = bx + ',' + by + ',' + bz;
+  if (k !== POOPS.key && POOPS.cd <= 0) { POOPS.cd = 0.45; sfx('fart'); if (FX.length < 250) for (let i = 0; i < 6; i++) FX.push({ x: px + (Math.random() - 0.5) * 0.5, y: py + 0.2, z: pz + (Math.random() - 0.5) * 0.5, vx: (Math.random() - 0.5) * 0.8, vy: 0.6 + Math.random() * 0.6, vz: (Math.random() - 0.5) * 0.8, t: 0, life: 0.9, col: [0.55, 0.65, 0.2], s: 0.07 }); }
+  POOPS.key = k; return true;
+}
 // farm animals and wolves say things (3D)
 function mobVoice(m) {
   if (muted || !ensureAudio()) return;
   at3D(m.x, m.y + 1, m.z, () => { const t = AC.currentTime, p = rr(0.9, 1.12);
-    if (m.type === 'dragon') { vox(t, 160 * p, 70 * p, 1.6, 1.0, 900, 'sawtooth', null, 6); vox(t + 0.05, 240 * p, 90 * p, 1.4, 0.6, 1600, 'square', null, 8); noise(t, 1.4, 500, 0.5, null, 'lowpass'); }
+    if (m.type === 'silverfish') { vox(t, 2400 * p, 1800 * p, 0.12, 0.25, 5000, 'square', null, 3); noise(t, 0.15, 6000, 0.15); }
+    else if (m.type === 'dragon') { vox(t, 160 * p, 70 * p, 1.6, 1.0, 900, 'sawtooth', null, 6); vox(t + 0.05, 240 * p, 90 * p, 1.4, 0.6, 1600, 'square', null, 8); noise(t, 1.4, 500, 0.5, null, 'lowpass'); }
     else if (m.type === 'crystal') {}
     else if (m.type === 'enderman') { if (m.angry) { vox(t, 300 * p, 900 * p, 0.6, 0.6, 2400, 'sawtooth', null, 9); vox(t + 0.05, 420 * p, 1200 * p, 0.55, 0.35, 3000, 'square', null, 7); } else { vox(t, 140 * p, 110 * p, 0.5, 0.4, 600, 'sawtooth', null, 6); vox(t + 0.2, 90 * p, 150 * p, 0.4, 0.3, 500); } }
     else if (m.type === 'sheep') { vox(t, 330 * p, 300 * p, 0.55, 0.9, 900, 'sawtooth', null, 4); vox(t, 340 * p, 290 * p, 0.55, 0.4, 2000, 'sawtooth', null, 3); }
@@ -8773,7 +9129,8 @@ const Wars = {
       + `${row('Score', G.score)}${row('Best', Math.max(G.best, G.score))}${row('Coins', '<span style="color:var(--gold)">' + G.coins + '</span>')}${row('Knocked out', G.kills)}<hr>`
       + `${G.boost ? row(G.boost.kind === 'double' ? '<span style="color:#ff9f2a">Double damage</span>' : '<span style="color:#5cd6ff">Rapid fire</span>', Math.ceil(G.boost.t) + 's') : ''}${row('Wall blocks', G.bricks)}${G.fireballs ? row('Fireballs', G.fireballs) : ''}${G.freezes ? row('Freeze bombs', G.freezes) : ''}${G.golemList.length ? row('Snow golems', G.golemList.length) : ''}${G.nugget ? row('Nugget', 'fighting!') : ''}${row('Sound (M)', muted ? 'off' : 'on')}`;
   },
-  draw(V, I) {
+  draw(V, I) { RND.on++; try { this.draw0(V, I); } finally { RND.on--; } },
+  draw0(V, I) {
     for (const b of G.bots) {
       const F = FOES[b.type], o = [b.x, b.y, b.z], f = b.hit > 0;
       let s = b.s;
@@ -9452,7 +9809,7 @@ const Duo = {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
       gl.useProgram(prog.p);
-      gl.uniformMatrix4fv(prog.u.uVP, false, VP); gl.uniform3fv(prog.u.uEye, eye); gl.uniform1f(prog.u.uTime, T); gl.uniform3fv(prog.u.uFog, fog); gl.uniform1f(prog.u.uLight, lightK); gl.uniform1f(prog.u.uNB, 0);
+      RND.eye = eye; gl.uniformMatrix4fv(prog.u.uVP, false, VP); gl.uniform3fv(prog.u.uEye, eye); gl.uniform1f(prog.u.uTime, T); gl.uniform3fv(prog.u.uFog, fog); gl.uniform1f(prog.u.uLight, lightK); gl.uniform1f(prog.u.uNB, 0);
       gl.uniform1f(prog.u.uWave, T);
       gl.bindVertexArray(world.vao); gl.depthMask(true); gl.disable(gl.BLEND);
       gl.drawElements(gl.TRIANGLES, nOpaque, gl.UNSIGNED_INT, 0);
@@ -9704,7 +10061,7 @@ const SMP = {
     const doneBefore = Array.isArray(G.done) ? G.done.slice() : [];
     for (const k of ['tool', 'sword', 'armor', 'bucket', 'fns', 'hp', 'done', 'overIsl', 'overPos', 'level', 'xp']) if (st[k] !== undefined) G[k] = st[k];
     G.petsSaved = Array.isArray(st.pets) ? st.pets.slice(0, 4) : [];
-    G.dragonKills = +st.dk || 0;
+    G.dragonKills = +st.dk || 0; G.looted = Array.isArray(st.lt) ? st.lt : [];
     G.vehicles = Array.isArray(st.veh) ? st.veh.filter((v) => v && VEH_INFO[v.t] && isFinite(v.x) && isFinite(v.y) && isFinite(v.z)) : []; VEH.v = null;
     G.xpShown = null; if (Survival.xpHud) Survival.xpHud(true);
     if (Array.isArray(G.done)) G.done = G.done.map((v, i) => !!(v || doneBefore[i]));   // never 'un-complete' goals (stops the goal spam)
@@ -9714,7 +10071,7 @@ const SMP = {
   },
   profileData() {
     return { bigv: 1, gifts: (G.giftsGot || []).slice(-60), n: G.name, c: G.color, money: Math.floor(G.money), kills: G.kills, deaths: G.deaths, play: Math.floor(G.play), homes: G.homes, keys: G.keys, daily: G.daily, spawners: G.spawners || [], afk: Math.floor(G.afk || 0), job: G.job || null, jobXp: G.jobXp || {}, at: Date.now(),
-      st: { dk: G.dragonKills || 0, ftab: (() => { G.ftab = G.ftab || {}; if (G.isl && G.tables) G.ftab[G.isl] = { t: [...G.tables], f: [...G.furnaceAt] }; return G.ftab; })(), torches: G.torches || [], ench: G.ench || {}, enchSeed: G.enchSeed || 1, mags: G.mags || {}, gunSt: G.gunSt || {}, inv: G.inv, items: G.items, hot: G.hot, tool: G.tool, sword: G.sword, armor: G.armor, bucket: G.bucket, fns: G.fns, hp: G.hp, done: G.done, overIsl: G.overIsl, overPos: G.overPos, level: G.level || 0, xp: G.xp || 0,
+      st: { dk: G.dragonKills || 0, lt: G.looted || [], ftab: (() => { G.ftab = G.ftab || {}; if (G.isl && G.tables) G.ftab[G.isl] = { t: [...G.tables], f: [...G.furnaceAt] }; return G.ftab; })(), torches: G.torches || [], ench: G.ench || {}, enchSeed: G.enchSeed || 1, mags: G.mags || {}, gunSt: G.gunSt || {}, inv: G.inv, items: G.items, hot: G.hot, tool: G.tool, sword: G.sword, armor: G.armor, bucket: G.bucket, fns: G.fns, hp: G.hp, done: G.done, overIsl: G.overIsl, overPos: G.overPos, level: G.level || 0, xp: G.xp || 0,
         veh: G.vehicles || [], pets: (G.mobs || []).filter((m) => m.type === 'wolf' && m.tamed && !m.dead).map((m) => ({ hp: m.hp })), isl: G.isl, pos: [+E.player_x().toFixed(2), +E.player_y().toFixed(2), +E.player_z().toFixed(2)], yaw: +yaw.toFixed(2) } };
   },
   // 🎁 GIFT MAILBOX: gifts/<your id> holds presents (sent by the game's owner). The game opens each one once,
@@ -10593,7 +10950,7 @@ const SMP = {
     const clock = G.dim === 'nether' ? '—' : G.night ? '<span style="color:#9aa8ff">Night</span>' : 'Day';
     const afkRow = G.isl === 'spawn' && G.afkT > 0 ? row('<span style="color:#7ad0ff">AFK zone</span>', `+$20 in ${Math.ceil(60 - G.afkT)}s`) : '';
     const spRow = (G.spawners || []).length ? row('Spawners', (G.spawners || []).reduce((a, s) => a + s.n, 0)) : '';
-    return `<h2>${SMP_NAME} <span style="font-size:10px;color:#888">v103</span></h2><div class="big" style="color:#6fbf4a">${money(G.money)}</div>${afkRow}${spRow}${row('Job', G.job ? `${JOBS[G.job].icon} ${JOBS[G.job].name} · Lv ${jobLevel((G.jobXp || {})[G.job])}` : '<span style="color:#aaa">none · type /jobs</span>')}${row('Player', `<span style="color:${G.color}">${esc(G.name || '…')}</span>`)}${row('Island', isl)}${row('Online', NET.r ? online : 'offline')}${row('Kills / deaths', `${G.kills} / ${G.deaths}`)}${row('Playtime', fmtTime(G.play))}${row('Time', clock)}${row('Keys', `${G.keys.common || 0} common · ${G.keys.rare || 0} rare`)}<hr>${row('Tool', TOOLS[G.tool])}${row('Sword / armor', `${SWORDS[G.sword]} · ${ARMORS[G.armor]}`)}<hr>${row('Chat', 'Enter')}${row('Commands', '/help')}${G.isl !== 'spawn' ? row('PvP', '<span style="color:#ff5280">ON</span>') : row('PvP', 'off at spawn')}`;
+    return `<h2>${SMP_NAME} <span style="font-size:10px;color:#888">v107</span></h2><div class="big" style="color:#6fbf4a">${money(G.money)}</div>${afkRow}${spRow}${row('Job', G.job ? `${JOBS[G.job].icon} ${JOBS[G.job].name} · Lv ${jobLevel((G.jobXp || {})[G.job])}` : '<span style="color:#aaa">none · type /jobs</span>')}${row('Player', `<span style="color:${G.color}">${esc(G.name || '…')}</span>`)}${row('Island', isl)}${row('Online', NET.r ? online : 'offline')}${row('Kills / deaths', `${G.kills} / ${G.deaths}`)}${row('Playtime', fmtTime(G.play))}${row('Time', clock)}${row('Keys', `${G.keys.common || 0} common · ${G.keys.rare || 0} rare`)}<hr>${row('Tool', TOOLS[G.tool])}${row('Sword / armor', `${SWORDS[G.sword]} · ${ARMORS[G.armor]}`)}<hr>${row('Chat', 'Enter')}${row('Commands', '/help')}${G.isl !== 'spawn' ? row('PvP', '<span style="color:#ff5280">ON</span>') : row('PvP', 'off at spawn')}`;
   },
 };
 NET.connect();
@@ -10752,6 +11109,7 @@ $('play').addEventListener('click', () => {
 // ---------- extra geometry: bots, snowballs, block outline ----------
 function pushBox(V, I, o, c, h, col, yaw = 0, mat = 0) {
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  if (RND.on > 0 && !mat) return pushBlock(V, I, c, h, col, (p) => { if (RND.A) p = RND.A(p); return [o[0] + p[0] * cy + p[2] * sy, o[1] + p[1], o[2] - p[0] * sy + p[2] * cy]; });
   for (let f = 0; f < 6; f++) {
     const n = FACES[f], a = n.findIndex((v) => v !== 0), u = (a + 1) % 3, v = (a + 2) % 3, base = V.length / 9;
     const wn = [n[0] * cy + n[2] * sy, n[1], -n[0] * sy + n[2] * cy];
@@ -10879,7 +11237,33 @@ function fxStep(dt) {
   FX = FX.filter((p) => p.t < p.life);
 }
 // box drawn with any transform (used for the item in your hand)
+// ================= BLOCKY CHARACTERS: pixel-art skins with soft lighting =================
+const RND = { on: 0, eye: [0, 20, 0], L: [0.42, 0.83, 0.37] };
+{ const l = Math.hypot(...RND.L); RND.L = RND.L.map((v) => v / l); }
+const PXU = 26;   // skin pixels per block length
+function pushBlock(V, I, c, h, col, T) {
+  const E0 = RND.eye, L = RND.L;
+  for (let f = 0; f < 6; f++) {
+    const n = FACES[f], a = n.findIndex((v) => v !== 0), u = (a + 1) % 3, v = (a + 2) % 3, base = V.length / 9;
+    const fc = [c[0] + n[0] * h[0], c[1] + n[1] * h[1], c[2] + n[2] * h[2]], wc = T(fc), wq = T([fc[0] + n[0] * 0.05, fc[1] + n[1] * 0.05, fc[2] + n[2] * 0.05]);
+    let ax = wq[0] - wc[0], ay = wq[1] - wc[1], az = wq[2] - wc[2]; const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
+    const vx = E0[0] - wc[0], vy = E0[1] - wc[1], vz = E0[2] - wc[2], vl = Math.hypot(vx, vy, vz) || 1, face = (ax * vx + ay * vy + az * vz) / vl;
+    const diff = Math.max(0, ax * L[0] + ay * L[1] + az * L[2]), rim = Math.pow(1 - Math.max(0, face), 3), occ = 0.84 + 0.16 * ay;
+    const sh = (0.36 + 0.2 * (0.5 + 0.5 * ay) + 0.5 * diff) * occ + 0.3 * rim;
+    const Wp = Math.max(1, Math.min(120, Math.round(2 * h[u] * PXU))), Hp = Math.max(1, Math.min(120, Math.round(2 * h[v] * PXU)));
+    for (let k = 0; k < 4; k++) {
+      const du = (k === 1 || k === 2) ? 1 : -1, dv = k >= 2 ? 1 : -1;
+      const p = [c[0], c[1], c[2]]; p[a] += n[a] * h[a]; p[u] += du * h[u]; p[v] += dv * h[v];
+      const w = T(p); V.push(w[0], w[1], w[2], col[0] * sh, col[1] * sh, col[2] * sh, Wp * 128 + (du > 0 ? Wp : 0), 22 + f, Hp * 128 + (dv > 0 ? Hp : 0));
+    }
+    I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+}
 function pushBoxT(V, I, c, h, col, mat, T) {
+  if (RND.on > 0 && !mat) return pushBlock(V, I, c, h, col, T);
+  return pushBoxT0(V, I, c, h, col, mat, T);
+}
+function pushBoxT0(V, I, c, h, col, mat, T) {
   for (let f = 0; f < 6; f++) {
     const n = FACES[f], a = n.findIndex((v) => v !== 0), u = (a + 1) % 3, v = (a + 2) % 3, base = V.length / 9;
     const p0 = T(c), p1 = T([c[0] + n[0], c[1] + n[1], c[2] + n[2]]), wn = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
@@ -11011,7 +11395,7 @@ addEventListener('keydown', (e) => {
 // every piece is a little box: helmet, headset, goggles, plate carrier, pouches, camo, boots and a KRISS Vector
 function drawVet(V, I, o, yaw, sw, riding, aim, t) {
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  const W = (p) => [o[0] + p[0] * cy + p[2] * sy, o[1] + p[1], o[2] - p[0] * sy + p[2] * cy];   // model space -> world
+  const W = (p) => { if (RND.A) p = RND.A(p); return [o[0] + p[0] * cy + p[2] * sy, o[1] + p[1], o[2] - p[0] * sy + p[2] * cy]; };   // model space -> world
   const box = (c, h, col, mat) => pushBoxT(V, I, c, h, col, mat || 0, W);
   // a box stretched between two points (arms, straps, the gun)
   const seg = (a, b, w, d, col, mat) => {
@@ -11349,7 +11733,8 @@ function drawHeli(V, I, v, rotor, tilt, roll, t) {
 }
 // ---------- HORSES: tame a wild one with wheat, then press F to ride ----------
 const HORSE_COLS = [[[0.48, 0.3, 0.17], [0.2, 0.13, 0.08]], [[0.15, 0.13, 0.12], [0.05, 0.05, 0.05]], [[0.88, 0.86, 0.82], [0.7, 0.68, 0.64]], [[0.66, 0.38, 0.18], [0.92, 0.88, 0.8]], [[0.55, 0.45, 0.35], [0.2, 0.17, 0.15]]];
-function drawHorse(V, I, v, phase, t, saddle, hurt) {
+function drawHorse(V, I, v, phase, t, saddle, hurt) { RND.on++; try { drawHorse0(V, I, v, phase, t, saddle, hurt); } finally { RND.on--; } }
+function drawHorse0(V, I, v, phase, t, saddle, hurt) {
   const { box, seg } = vrig(V, I, [v.x, v.y, v.z], v.yaw, 0, 0);
   const cs = HORSE_COLS[(v.col | 0) % HORSE_COLS.length], C = hurt ? [1, 0.45, 0.4] : cs[0], M = cs[1], HOOF = [0.16, 0.14, 0.12], DK = [0.07, 0.06, 0.06];
   const gallop = Math.sin(phase), bob = Math.abs(Math.sin(phase)) * 0.05;
@@ -11565,6 +11950,41 @@ function seaEdge(dt) {
   const x = E.player_x(), y = E.player_y(), z = E.player_z(), cx = Math.max(0.8, Math.min(WW - 0.8, x)), cz = Math.max(0.8, Math.min(WD - 0.8, z));
   if (cx !== x || cz !== z) { E.set_player(cx, y, cz); if (FISH.edgeT <= 0) { FISH.edgeT = 6; say('🌊 The ocean is way too big to swim across! Craft a <b>boat</b> (5 planks) and row off the edge to reach another island.', 4500); } }
 }
+// ================= STRONGHOLD STUFF: silverfish, the spawner, loot chests =================
+function shSilverfish(x, y, z) { const m = Survival.newMob('silverfish', x, y, z); m.vy = 3; G.mobs.push(m); Survival.puff(x, y + 0.5, z, [0.55, 0.55, 0.6]); sfxAt('click', x, y, z); return m; }
+function shWake(x, y, z) {   // infested blocks near a hurt silverfish burst open
+  let n = 0;
+  for (let dy = -1; dy <= 3 && n < 3; dy++) for (let dz = -4; dz <= 4 && n < 3; dz++) for (let dx = -4; dx <= 4 && n < 3; dx++) {
+    const bx = Math.floor(x) + dx, by = Math.floor(y) + dy, bz = Math.floor(z) + dz;
+    if (E.get_block(bx, by, bz) === INFESTED && Math.random() < 0.5) { setBlock(bx, by, bz, 0); shSilverfish(bx + 0.5, by, bz + 0.5); n++; }
+  }
+}
+const SH_LOOT = { normal: [['diamond', 1, 3, 0.35], ['enderPearl', 1, 2, 0.45], ['eyeOfEnder', 1, 1, 0.12], ['iron', 2, 6, 0.6], ['gold', 1, 4, 0.45], ['goldNugget', 3, 9, 0.4], ['bread', 1, 3, 0.4], ['cookedBeef', 2, 4, 0.35], ['coal', 3, 8, 0.5], ['torch', 4, 8, 0.4], ['blazePowder', 1, 2, 0.2]],
+  library: [['enderPearl', 1, 3, 0.6], ['diamond', 1, 2, 0.4], ['eyeOfEnder', 1, 2, 0.3], ['feather', 2, 5, 0.5], ['gold', 1, 3, 0.4]] };
+function shChestOpen(h, broke) {
+  const key = G.isl + ':' + h.x + ',' + h.y + ',' + h.z;
+  G.looted = G.looted || [];
+  if (G.looted.includes(key)) { if (!broke) say('📦 This chest is <b>empty</b>. You already looted it!', 2500); return; }
+  G.looted.push(key);
+  const kind = (G.isl === STRONGHOLD.isl && shPlan().chestKind[h.x + ',' + h.y + ',' + h.z]) || 'normal', got = [];
+  let r = (h.x * 73856093 ^ h.z * 19349663 ^ h.y * 83492791) >>> 0; const rnd = () => ((r = (r * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (const [k, a, b, p] of SH_LOOT[kind]) if (rnd() < p) { const n = a + Math.floor(rnd() * (b - a + 1)); G.items[k] = (+G.items[k] || 0) + n; got.push(`${n} ${ITEM[k] || k}`); }
+  if (!got.length) { G.items.iron = (+G.items.iron || 0) + 3; got.push('3 Iron ingot'); }
+  if (kind === 'library') { Survival.grantXP(h.x + 0.5, h.y + 1, h.z + 0.5, 25); got.push('ancient knowledge (+XP)'); }
+  sfx('coin'); Survival.hot(); Survival.puff(h.x + 0.5, h.y + 1, h.z + 0.5, [1, 0.85, 0.4]);
+  say(`📦 <b>${kind === 'library' ? 'Library chest' : 'Chest'}:</b> ${got.join(', ')}!`, 5000);
+  if (G.smp) SMP.savePlayer(true);
+}
+const SHS = { t: 0, said: false };
+function shStep(dt) {
+  if (scene !== 'survival' || !G || G.isl !== STRONGHOLD.isl || G.loading) return;
+  const [x, y, z] = shPlan().spawner, px = E.player_x(), py = E.player_y(), pz = E.player_z();
+  if (E.get_block(x, y, z) !== MOB_SPAWNER || Math.hypot(px - x, py - y, pz - z) > 14) return;
+  if (Math.random() < dt * 8 && FX.length < 300) FX.push({ x: x + 0.2 + Math.random() * 0.6, y: y + 0.3 + Math.random() * 0.5, z: z + 0.2 + Math.random() * 0.6, vx: 0, vy: 0.6, vz: 0, t: 0, life: 0.6, col: Math.random() < 0.5 ? [1, 0.5, 0.1] : [0.4, 0.4, 0.45], s: 0.04 });
+  if (!SHS.said) { SHS.said = true; say('🐛 A <b>silverfish spawner</b> is guarding the portal! Break it fast!', 4000); }
+  SHS.t -= dt;
+  if (SHS.t <= 0) { SHS.t = 5; if (G.mobs.filter((m) => m.type === 'silverfish' && !m.dead).length < 6) for (let k = 0; k < 2; k++) shSilverfish(x + 0.5 + (Math.random() - 0.5) * 2, y, z + 0.5 + (Math.random() - 0.5) * 2); }
+}
 // ================= ENDER PEARLS + EYES OF ENDER =================
 const ENDER = { pearls: [], eyes: [], portalT: 0, tipT: 0 };
 function pearlThrow() {
@@ -11574,7 +11994,7 @@ function pearlThrow() {
 // where an Eye of Ender wants to go from here: the stronghold, or the edge of the map toward its island
 function eyeTarget() {
   if (!G.smp || !SMP_WILD.includes(G.isl)) return null;
-  if (G.isl === STRONGHOLD.isl) return [STRONGHOLD.x + 0.5, STRONGHOLD.z + 0.5, true];
+  if (G.isl === STRONGHOLD.isl) { const p = shPlan(); return [p.ex + 0.5, p.ez + 0.5, true]; }   // it leads to the ENTRANCE, not the portal room
   const i = SMP_WILD.indexOf(G.isl), j = SMP_WILD.indexOf(STRONGHOLD.isl), dc = (j % 4) - (i % 4), dr = (j >> 2) - (i >> 2);
   const dx = Math.sign(dc), dz = dx ? 0 : Math.sign(dr);
   return [E.player_x() + dx * 200, E.player_z() + dz * 200, false];
@@ -11585,7 +12005,7 @@ function eyeThrow() {
   G.items.eyeOfEnder--; Survival.hot(); kick = 1; sfx('tp');
   const x = E.player_x(), z = E.player_z(), y = E.player_y() + 1.6, dx = tg[0] - x, dz = tg[1] - z, d = Math.hypot(dx, dz) || 1;
   const close = tg[2] && d < 9;
-  ENDER.eyes.push({ x, y, z, sx: x, sz: z, dx: dx / d, dz: dz / d, dist: tg[2] ? Math.min(12, d) : 12, t: 0, close, y0: y, isl: G.isl, gy: close ? STRONGHOLD.y : 0, gone: false });
+  ENDER.eyes.push({ x, y, z, sx: x, sz: z, dx: dx / d, dz: dz / d, dist: tg[2] ? Math.min(12, d) : 12, t: 0, close, y0: y, isl: G.isl, tx: tg[0], tz: tg[1], gy: close ? STRONGHOLD.y : 0, gone: false });
 }
 function eyeInsert(h) {
   if (h.id === END_FRAME_EYE) return say('That frame already has an eye in it.', 2000);
@@ -11632,7 +12052,7 @@ function enderStep(dt) {
     e.t += dt;
     if (Math.random() < 0.8 && FX.length < 300) FX.push({ x: e.x + (Math.random() - 0.5) * 0.3, y: e.y, z: e.z + (Math.random() - 0.5) * 0.3, vx: 0, vy: -0.3, vz: 0, t: 0, life: 0.7, col: Math.random() < 0.5 ? [0.75, 0.35, 1] : [0.4, 1, 0.7], s: 0.035 });
     if (e.close) {   // right on top of it: the eye dives into the ground
-      e.x += (STRONGHOLD.x + 0.5 - e.x) * Math.min(1, dt * 2); e.z += (STRONGHOLD.z + 0.5 - e.z) * Math.min(1, dt * 2);
+      e.x += (e.tx - e.x) * Math.min(1, dt * 2); e.z += (e.tz - e.z) * Math.min(1, dt * 2);
       e.y = e.t < 0.6 ? e.y0 + e.t * 3 : e.y0 + 1.8 - (e.t - 0.6) * 9;
       if (e.t > 0.6 && !e.said) { e.said = true; say('👁️ The eye dove straight into the <b>ground</b>! The stronghold is <b>right below you</b>. Dig down!', 6000); }
       if (e.y < E.ground_at(e.x, 38, e.z) - 1 || e.t > 4) { e.done = true; G.items.eyeOfEnder++; Survival.hot(); }
@@ -11832,19 +12252,34 @@ function drawDragon(V, I, m) {
   for (const s2 of [1, -1]) { box([prev[0] + s2 * 0.22, hy + 0.2, hz + 1.6], [0.08, 0.06, 0.04], K3); box([prev[0] + s2 * 0.47, hy + 0.12, hz + 0.35], [0.06, 0.08, 0.16], P, 3); box([prev[0] + s2 * 0.5, hy + 0.12, hz + 0.35], [0.02, 0.03, 0.06], [0.05, 0, 0.05]); seg([prev[0] + s2 * 0.35, hy + 0.4, hz - 0.2], [prev[0] + s2 * 0.48, hy + 0.85, hz - 0.95], 0.08, 0.08, K3); }
   box([prev[0], hy - 0.5 - jaw, hz + 0.95], [0.38, 0.11, 0.62], K2);
   if (jaw > 0.2) box([prev[0], hy - 0.36 - jaw * 0.5, hz + 1.2], [0.3, jaw * 0.4, 0.4], [0.9, 0.35, 1], 3);
+  box([prev[0], hy + 0.47, hz + 0.3], [0.58, 0.04, 0.3], K2); box([prev[0], hy + 0.17, hz + 1.1], [0.36, 0.03, 0.5], K2);
+  for (const s2 of [1, -1]) {
+    box([prev[0] + s2 * 0.15, hy, hz + 1.685], [0.05, 0.04, 0.006], [0.02, 0.01, 0.03]);
+    for (let k = 0; k < 5; k++) { box([prev[0] + s2 * 0.3, hy - 0.43, hz + 0.75 + k * 0.18], [0.028, 0.05, 0.028], [0.92, 0.9, 0.84]); box([prev[0] + s2 * 0.28, hy - 0.37 - jaw, hz + 0.6 + k * 0.18], [0.024, 0.04, 0.024], [0.92, 0.9, 0.84]); }
+    seg([prev[0] + s2 * 0.5, hy - 0.1, hz - 0.1], [prev[0] + s2 * 0.75, hy - 0.25, hz - 0.6], 0.05, 0.05, K3);   // cheek spikes
+    box([prev[0] + s2 * 0.47, hy + 0.21, hz + 0.35], [0.065, 0.015, 0.17], K2);   // angry brow over the eye
+  }
   // tail
   prev = [0, 1.3, -1.9];
-  for (let i = 1; i <= 10; i++) { const p = [Math.sin(T * 2.2 - i * 0.55) * 0.07 * i, 1.3 - i * 0.04, -1.9 - i * 0.9]; const w = 0.42 - i * 0.028; seg(prev, p, w, w, K); box([p[0], p[1] + w + 0.12, p[2]], [0.05, 0.13, 0.12], K3); prev = p; }
+  for (let i = 1; i <= 10; i++) { const p = [Math.sin(T * 2.2 - i * 0.55) * 0.07 * i, 1.3 - i * 0.04, -1.9 - i * 0.9]; const w = 0.42 - i * 0.028; seg(prev, p, w, w, K); box([p[0], p[1] + w + 0.12, p[2]], [0.05, 0.13, 0.12], K3); box([p[0], p[1] - w + 0.02, p[2]], [w * 0.7, 0.03, 0.3], K3); prev = p; }
+  box([prev[0], prev[1], prev[2] - 0.35], [0.3, 0.05, 0.3], K3); box([prev[0], prev[1], prev[2] - 0.7], [0.15, 0.04, 0.1], K3);   // spade tip
   // legs
-  for (const [sx, sz] of [[1, 1.2], [-1, 1.2], [1, -1.2], [-1, -1.2]]) { box([sx * 0.85, 0.35, sz], [0.24, 0.42, 0.28], K); box([sx * 0.85, -0.05, sz + 0.2], [0.26, 0.06, 0.32], K3); }
+  for (const [sx, sz] of [[1, 1.2], [-1, 1.2], [1, -1.2], [-1, -1.2]]) { box([sx * 0.85, 0.35, sz], [0.24, 0.42, 0.28], K); box([sx * 0.85, -0.05, sz + 0.2], [0.26, 0.06, 0.32], K3);
+    box([sx * 0.85, 0.62, sz], [0.27, 0.12, 0.31], K2); for (let k = -1; k <= 1; k++) box([sx * 0.85 + k * 0.16, -0.08, sz + 0.56], [0.04, 0.04, 0.08], [0.92, 0.9, 0.84]); }
   // wings
   const f = perched ? -0.35 + Math.sin(T * 2) * 0.05 : Math.sin(m.flap) * 0.75;
   for (const s2 of [1, -1]) {
     const S = [s2 * 1.0, 1.95, 0.9], El = [S[0] + s2 * 4 * Math.cos(f), S[1] + 4 * Math.sin(f), 0.6], Tp = [El[0] + s2 * 5 * Math.cos(f * 1.4), El[1] + 5 * Math.sin(f * 1.4), -0.6];
     seg(S, El, 0.18, 0.18, K); seg(El, Tp, 0.12, 0.12, K);
     for (let k = 0; k <= 8; k++) { const u = k / 8, pB = u < 0.45 ? [S[0] + (El[0] - S[0]) * u / 0.45, S[1] + (El[1] - S[1]) * u / 0.45, S[2] + (El[2] - S[2]) * u / 0.45] : [El[0] + (Tp[0] - El[0]) * (u - 0.45) / 0.55, El[1] + (Tp[1] - El[1]) * (u - 0.45) / 0.55, El[2] + (Tp[2] - El[2]) * (u - 0.45) / 0.55];
-      seg(pB, [pB[0] * 0.95, pB[1] - 0.15, pB[2] - 2.6 + u * 1.2], 0.62, 0.03, MB); }
+      seg(pB, [pB[0] * 0.95, pB[1] - 0.15, pB[2] - 2.6 + u * 1.2], 0.62, 0.03, MB);
+      if (k === 2 || k === 4 || k === 6 || k === 8) seg(pB, [pB[0] * 0.95, pB[1] - 0.15, pB[2] - 2.6 + u * 1.2], 0.05, 0.06, K2); }   // wing finger bones
+    box(El, [0.13, 0.13, 0.13], K3); seg(El, [El[0] + s2 * 0.1, El[1] + 0.35, El[2] + 0.2], 0.04, 0.04, [0.92, 0.9, 0.84]);   // elbow claw
   }
+  // extra dragon detail: belly plates, side scales, back spikes (teeth, claws, wing bones and the tail spade are drawn above)
+  for (let i = 0; i < 6; i++) box([0, 0.47, -1.5 + i * 0.6], [0.72, 0.05, 0.22], K3);
+  for (const s2 of [1, -1]) for (let i = 0; i < 7; i++) box([s2 * 1.105, 1.3 + (i % 2 ? 0.25 : -0.2), -1.7 + i * 0.55], [0.008, 0.12, 0.18], K2);
+  for (let i = 0; i < 4; i++) box([0, 2.25, -1.2 + i * 0.8], [0.05, 0.13, 0.1], K2);
   // healing beam from a crystal
   if (m.beam && !m.beam.dead) { const w = vrig(V, I, [0, 0, 0], 0, 0, 0); w.seg([m.beam.x, m.beam.y + 0.9, m.beam.z], [m.x, m.y + 1.6, m.z], 0.07, 0.07, [1, 0.6, 1], 3); }
 }
@@ -12087,12 +12522,15 @@ function lobbyTag(peer, o) {
   if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; }
   return el;
 }
-// ================= PICK YOUR LOOK: classic, war veteran, ninja, astronaut =================
+// ================= PICK YOUR LOOK: classic, war veteran, ninja, astronaut, chef, baseball star, knight =================
 const LOOKS = [
   { id: 'veteran', name: 'War veteran', price: 0, desc: 'Plate carrier, night vision helmet and a Kriss Vector' },
   { id: 'classic', name: 'Classic kid', price: 0, desc: 'The original red cap and green shirt' },
   { id: 'ninja', name: 'Shadow ninja', price: 3000000, desc: 'Silent black gi, red sash, katana and throwing stars' },
   { id: 'astronaut', name: 'Astronaut', price: 5000000, desc: 'Full space suit, gold visor and a life-support backpack' },
+  { id: 'chef', name: 'Master chef', price: 750000, desc: 'Puffy hat, curly mustache, spatula and a pan (right-click to flip the egg!)' },
+  { id: 'baseball', name: 'Baseball star', price: 1500000, desc: 'Black + gold pinstripes, batting helmet, gold chain, bat twirls + ball tosses (right-click: stance, left-click: SWING)' },
+  { id: 'knight', name: 'Royal knight', price: 4000000, desc: 'Plate armor, red plume, flowing cape, longsword and a shield (right-click: block)' },
 ];
 let MY_LOOK = store.get('look') || 'veteran';
 const LOOKS_OWNED = new Set(store.get('looksOwned') || []);
@@ -12100,15 +12538,30 @@ const ownsLook = (id) => { const L = LOOKS.find((x) => x.id === id); return !!L 
 if (!ownsLook(MY_LOOK)) MY_LOOK = 'veteran';
 // draw anybody in any look (you in the V camera, and other players on the SMP)
 function drawLook(look, V, I, o, yaw, sw, riding, aim, t) {
+  const seed = (o[0] * 1.7 + o[2] * 0.9) % 6.283, idle = sw === 0 && !riding;
+  const hy = RND.myLook ? 0 : Math.sin(t * 0.55 + seed) * (idle ? 0.38 : 0.08), hp = RND.myLook ? RND.myPitch : Math.sin(t * 0.37 + seed * 2) * 0.1;
+  const br = Math.sin(t * 2.1 + seed) * (idle ? 0.014 : 0.006), H0 = 1.46 + (riding ? 0.09 : 0), ch = Math.cos(hy), sh = Math.sin(hy), cp = Math.cos(hp), sp = Math.sin(hp);
+  RND.A = (p) => {
+    let x = p[0], y = p[1], z = p[2];
+    if (y > H0 && Math.abs(x) < 0.36 && z > -0.3 && z < 0.42) { const y0 = y - H0, y1 = y0 * cp + z * sp, z1 = -y0 * sp + z * cp; y = H0 + y1; z = z1; const x2 = x * ch + z * sh, z2 = -x * sh + z * ch; x = x2; z = z2; }   // the head
+    if (y > 0.85) y += (y - 0.85) * br;   // breathing
+    return [x, y, z];
+  };
+  RND.on++; try { return drawLook0(look, V, I, o, yaw, sw, riding, aim, t); } finally { RND.on--; RND.A = null; RND.myLook = false; }
+}
+function drawLook0(look, V, I, o, yaw, sw, riding, aim, t) {
   if (look === 'classic') return drawClassic(V, I, o, yaw, sw, riding);
   if (look === 'ninja') return drawNinja(V, I, o, yaw, sw, riding, aim, t);
   if (look === 'astronaut') return drawAstro(V, I, o, yaw, sw, riding, aim, t);
+  if (look === 'chef') return drawChef(V, I, o, yaw, sw, riding, aim, t);
+  if (look === 'baseball') return drawBaseball(V, I, o, yaw, sw, riding, aim, t);
+  if (look === 'knight') return drawKnight(V, I, o, yaw, sw, riding, aim, t);
   return drawVet(V, I, o, yaw, sw, riding, aim, t);
 }
 // a little toolkit: boxes in your body space, and boxes stretched between two points (arms, swords)
 function rig(V, I, o, yaw) {
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  const W = (p) => [o[0] + p[0] * cy + p[2] * sy, o[1] + p[1], o[2] - p[0] * sy + p[2] * cy];
+  const W = (p) => { if (RND.A) p = RND.A(p); return [o[0] + p[0] * cy + p[2] * sy, o[1] + p[1], o[2] - p[0] * sy + p[2] * cy]; };
   const box = (c, h, col, mat) => pushBoxT(V, I, c, h, col, mat || 0, W);
   const seg = (a, b, w, d, col, mat) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1e-6, f = [dx / L, dy / L, dz / L];
@@ -12119,30 +12572,116 @@ function rig(V, I, o, yaw) {
   return { box, seg, W };
 }
 function drawClassic(V, I, o, y, sw, riding) {
+  // a kid in a zip-up hoodie, jeans, sneakers, a cap and a little backpack: lots of small parts that stick out for real depth
   const box = (c, h, col) => pushBox(V, I, o, c, h, col, y);
-  const SKIN = [0.94, 0.77, 0.6], SHIRT = [0.25, 0.6, 0.37], SH2 = [0.17, 0.45, 0.27], PANTS = [0.25, 0.38, 0.7], SHOE = [0.29, 0.29, 0.32], CAP = [0.82, 0.23, 0.2], VIS = [0.56, 0.11, 0.1];
-  const lift = riding ? 0.62 : 0;
-  if (riding) for (const s of [1, -1]) { box([s * 0.24, 0.62, 0.12], [0.1, 0.1, 0.22], PANTS); box([s * 0.26, 0.42, 0.28], [0.1, 0.2, 0.1], PANTS); box([s * 0.26, 0.2, 0.3], [0.11, 0.05, 0.13], SHOE); }
-  else for (const s of [1, -1]) { box([s * 0.12, 0.37, sw * s * 0.25], [0.11, 0.33, 0.11], PANTS); box([s * 0.12, 0.05, sw * s * 0.25 + 0.03], [0.115, 0.05, 0.14], SHOE); }
-  box([0, 1.1 + lift * 0.15, 0], [0.26, 0.36, 0.14], SHIRT);
-  box([0, 1.12 + lift * 0.15, 0.142], [0.06, 0.08, 0.004], [0.95, 0.95, 0.95]);
+  const SKIN = [0.94, 0.77, 0.6], SKD = [0.84, 0.64, 0.48], HOOD = [0.22, 0.56, 0.34], HOODD = [0.15, 0.42, 0.25], HOODL = [0.3, 0.66, 0.42], TEE = [0.95, 0.95, 0.93];
+  const JEAN = [0.25, 0.38, 0.7], JEAND = [0.18, 0.28, 0.55], JEANL = [0.36, 0.5, 0.8], SOLE = [0.92, 0.92, 0.9], SHOE = [0.85, 0.22, 0.2], SHOED = [0.6, 0.14, 0.13];
+  const CAP = [0.82, 0.23, 0.2], CAPD = [0.6, 0.14, 0.12], HAIR = [0.36, 0.23, 0.12], HAIRD = [0.27, 0.16, 0.08], PACK = [0.95, 0.6, 0.16], PACKD = [0.75, 0.43, 0.1], ZIP = [0.75, 0.75, 0.78], WHITE = [0.98, 0.98, 0.97];
+  const ly = riding ? 0.09 : 0;
+  // ---- legs: sneakers (sole, tread, toe cap, laces, stripe, heel tab), jeans with rolled cuffs, seams, creases, knee wear, cargo + back pockets
+  for (const s of [1, -1]) {
+    if (riding) { box([s * 0.24, 0.62, 0.12], [0.11, 0.11, 0.22], JEAN); box([s * 0.26, 0.42, 0.3], [0.105, 0.2, 0.105], JEAN); box([s * 0.26, 0.24, 0.3], [0.112, 0.03, 0.112], JEANL);
+      box([s * 0.26, 0.16, 0.33], [0.115, 0.05, 0.14], SHOE); box([s * 0.26, 0.1, 0.33], [0.12, 0.02, 0.15], SOLE); continue; }
+    const x = s * 0.12, lz = sw * s * 0.25;
+    box([x, 0.02, lz + 0.03], [0.12, 0.02, 0.15], SOLE);
+    for (let k = 0; k < 5; k++) box([x, 0.008, lz - 0.09 + k * 0.055], [0.122, 0.006, 0.01], [0.35, 0.35, 0.37]);   // tread
+    box([x, 0.07, lz - 0.115], [0.09, 0.03, 0.006], SHOED); box([x, 0.1, lz - 0.12], [0.03, 0.025, 0.006], WHITE);   // heel tab
+    box([x, 0.07, lz + 0.02], [0.112, 0.035, 0.135], SHOE);
+    box([x, 0.06, lz + 0.155], [0.1, 0.03, 0.025], WHITE);                                // toe cap
+    box([x + s * 0.113, 0.07, lz + 0.01], [0.004, 0.018, 0.07], WHITE);                    // side stripe
+    box([x, 0.108, lz + 0.09], [0.06, 0.006, 0.05], SHOED);                              // tongue
+    for (let k = 0; k < 3; k++) box([x, 0.112, lz + 0.06 + k * 0.035], [0.05, 0.006, 0.008], WHITE);   // laces
+    box([x, 0.14, lz], [0.113, 0.03, 0.113], JEANL);                                      // rolled cuff
+    box([x, 0.42, lz * 0.9], [0.105, 0.27, 0.105], JEAN);
+    box([x, 0.42, lz * 0.9 + 0.106], [0.07, 0.06, 0.004], JEANL);                         // worn knee
+    box([x + s * 0.106, 0.42, lz * 0.9], [0.004, 0.27, 0.012], JEAND);                    // side seam
+    box([x + s * 0.112, 0.5, lz * 0.9], [0.018, 0.07, 0.06], JEAN); box([x + s * 0.122, 0.56, lz * 0.9], [0.01, 0.014, 0.062], JEAND);   // cargo pocket + flap
+    box([x + s * 0.132, 0.56, lz * 0.9], [0.004, 0.008, 0.008], ZIP);                                                                     // snap button
+    for (let k = 0; k < 6; k++) box([x + s * 0.131, 0.44 + k * 0.022, lz * 0.9 + 0.06], [0.004, 0.007, 0.004], [0.9, 0.72, 0.35]);   // orange stitching
+    box([x, 0.3, lz * 0.9 + 0.106], [0.08, 0.004, 0.004], JEAND); box([x, 0.24, lz * 0.9 + 0.106], [0.06, 0.004, 0.004], JEAND);   // creases
+    box([x, 0.62, lz * 0.9 - 0.106], [0.06, 0.05, 0.006], JEAND); for (let k = 0; k < 4; k++) box([x - 0.045 + k * 0.03, 0.66, lz * 0.9 - 0.113], [0.008, 0.004, 0.004], [0.9, 0.72, 0.35]);   // back pocket
+  }
+  // ---- hips, belt with loops and a buckle, front pockets
+  box([0, 0.7 + ly, 0], [0.25, 0.07, 0.13], JEAN);
+  box([0, 0.775 + ly, 0], [0.258, 0.03, 0.138], [0.3, 0.2, 0.12]);
+  box([0, 0.775 + ly, 0.141], [0.04, 0.026, 0.008], [0.88, 0.78, 0.4]); box([0, 0.775 + ly, 0.147], [0.018, 0.012, 0.004], [0.55, 0.45, 0.2]);
+  for (const s of [1, -1]) { box([s * 0.18, 0.775 + ly, 0.14], [0.012, 0.034, 0.006], JEAN); box([s * 0.16, 0.71, 0.131], [0.06, 0.035, 0.004], JEAND); }
+  // ---- hoodie: white tee under an open zip-up, chest pocket with a flap and button, hand pockets, drawstrings, stitching, wrinkles, the hood
+  const tY = 1.1 + ly;
+  box([0, tY, 0], [0.25, 0.3, 0.125], HOOD);
+  box([0, tY + 0.05, 0.127], [0.06, 0.25, 0.004], TEE);
+  box([0, tY + 0.12, 0.132], [0.035, 0.035, 0.004], [0.95, 0.75, 0.2]);                     // star on the tee
+  for (const s of [1, -1]) {
+    box([s * 0.16, tY, 0.135], [0.1, 0.3, 0.012], HOOD);
+    box([s * 0.063, tY, 0.148], [0.006, 0.3, 0.004], ZIP);
+    box([s * 0.15, tY - 0.17, 0.152], [0.075, 0.06, 0.008], HOODD); box([s * 0.15, tY - 0.12, 0.153], [0.075, 0.008, 0.006], HOODL);
+    box([s * 0.05, tY + 0.2, 0.15], [0.006, 0.09, 0.006], WHITE); box([s * 0.05, tY + 0.105, 0.152], [0.01, 0.012, 0.01], ZIP);
+    box([s * 0.252, tY, 0], [0.004, 0.3, 0.004], HOODD);
+    for (let k = 0; k < 10; k++) box([s * 0.07, tY - 0.27 + k * 0.058, 0.15], [0.004, 0.012, 0.004], HOODL);   // stitching along the zipper edge
+    box([s * 0.16, tY - 0.05, 0.149], [0.07, 0.004, 0.004], HOODD); box([s * 0.18, tY + 0.06, 0.149], [0.05, 0.004, 0.004], HOODD);   // fabric wrinkles
+  }
+  box([0.0, tY + 0.27, 0.16], [0.012, 0.022, 0.012], ZIP); box([0.0, tY + 0.235, 0.166], [0.008, 0.016, 0.004], ZIP);   // zipper pull
+  box([-0.16, tY + 0.13, 0.155], [0.05, 0.045, 0.01], HOODD); box([-0.16, tY + 0.17, 0.162], [0.055, 0.014, 0.012], HOODL); box([-0.16, tY + 0.16, 0.176], [0.01, 0.01, 0.004], ZIP);   // chest pocket
+  box([0, tY - 0.3, 0], [0.255, 0.025, 0.135], HOODD);
+  for (let k = 0; k < 9; k++) box([-0.22 + k * 0.055, tY - 0.3, 0.137], [0.006, 0.022, 0.004], HOODL);   // ribbing lines
+  box([0, tY + 0.3, -0.1], [0.2, 0.07, 0.07], HOOD); box([0, tY + 0.33, -0.15], [0.17, 0.05, 0.04], HOODD);   // the hood, folded down
+  // ---- backpack
+  box([0, tY + 0.02, -0.2], [0.17, 0.22, 0.075], PACK);
+  box([0, tY - 0.06, -0.285], [0.13, 0.1, 0.02], PACKD); box([0, tY + 0.03, -0.307], [0.11, 0.006, 0.004], ZIP); box([0.09, tY + 0.03, -0.31], [0.012, 0.018, 0.004], ZIP);
+  box([0, tY + 0.25, -0.2], [0.05, 0.012, 0.012], PACKD);
+  box([0.19, tY - 0.08, -0.2], [0.025, 0.09, 0.04], [0.3, 0.7, 0.9]); box([0.19, tY + 0.02, -0.2], [0.018, 0.015, 0.03], [0.2, 0.2, 0.22]);
+  for (const s of [1, -1]) { box([s * 0.15, tY + 0.06, 0.152], [0.025, 0.24, 0.008], PACKD); box([s * 0.15, tY + 0.28, 0.0], [0.025, 0.012, 0.13], PACKD); }
+  // ---- arms: sleeves with cuffs and wrinkles, hands with a thumb and knuckles, a watch
   const swing = swingT > 0 ? Math.sin(swingT * 14) * 0.5 : 0;
   for (const s of [1, -1]) {
-    const fwd = riding ? 0.22 : -sw * s * 0.3 + (s === 1 ? swing * 0.6 : 0);
-    box([s * 0.37, 1.12 + lift * 0.15, fwd], [0.1, 0.3, 0.1], SH2);
-    box([s * 0.37, 0.78 + lift * 0.15, fwd + (riding ? 0.08 : 0)], [0.09, 0.06, 0.09], SKIN);
+    const fwd = riding ? 0.22 : -sw * s * 0.3 + (s === 1 ? swing * 0.6 : 0), ax = s * 0.36, ay = tY + 0.02;
+    box([ax, ay + 0.22, fwd * 0.2], [0.11, 0.09, 0.11], HOOD);
+    box([ax, ay, fwd * 0.6], [0.1, 0.2, 0.1], HOOD);
+    box([ax + s * 0.101, ay, fwd * 0.6], [0.004, 0.2, 0.01], HOODD);
+    box([ax, ay - 0.08, fwd * 0.75 + 0.101], [0.07, 0.004, 0.004], HOODD); box([ax, ay - 0.12, fwd * 0.8 + 0.101], [0.05, 0.004, 0.004], HOODD);   // elbow wrinkles
+    box([ax, ay - 0.23, fwd], [0.106, 0.035, 0.106], HOODD);
+    box([ax, ay - 0.32, fwd + (riding ? 0.08 : 0)], [0.085, 0.065, 0.085], SKIN);
+    box([ax - s * 0.06, ay - 0.3, fwd + 0.07], [0.025, 0.035, 0.025], SKD);
+    for (let k = 0; k < 4; k++) box([ax - s * 0.045 + k * s * 0.03, ay - 0.27, fwd + 0.087], [0.01, 0.008, 0.004], [0.9, 0.7, 0.55]);   // knuckles
+    for (let k = 0; k < 3; k++) box([ax - s * 0.02 + k * s * 0.03, ay - 0.385, fwd + 0.05], [0.012, 0.004, 0.035], SKD);
+    if (s === -1) { box([ax, ay - 0.27, fwd], [0.09, 0.02, 0.09], [0.15, 0.15, 0.17]); box([ax, ay - 0.27, fwd + 0.092], [0.03, 0.025, 0.006], [0.5, 0.85, 0.95]); }
   }
-  const hy = 1.7 + lift * 0.15;
+  // ---- head
+  const hy = 1.7 + ly;
+  box([0, hy - 0.27, 0], [0.09, 0.04, 0.09], SKD);
   box([0, hy, 0], [0.24, 0.24, 0.24], SKIN);
-  for (const s of [1, -1]) { box([s * 0.1, hy + 0.02, 0.245], [0.045, 0.045, 0.006], [1, 1, 1]); box([s * 0.1, hy + 0.01, 0.25], [0.025, 0.03, 0.006], [0.12, 0.12, 0.2]); }
-  box([0, hy - 0.11, 0.245], [0.07, 0.02, 0.006], [0.7, 0.35, 0.3]);
-  box([0, hy + 0.03, -0.05], [0.25, 0.17, 0.2], [0.36, 0.23, 0.12]);
-  box([0, hy + 0.2, 0], [0.26, 0.08, 0.26], CAP); box([0, hy + 0.3, -0.02], [0.22, 0.04, 0.22], CAP);
-  box([0, hy + 0.13, 0.33], [0.24, 0.02, 0.12], VIS);
+  for (const s of [1, -1]) {
+    box([s * 0.095, hy + 0.02, 0.243], [0.056, 0.062, 0.008], WHITE);
+    box([s * 0.09, hy + 0.01, 0.25], [0.036, 0.044, 0.007], [0.22, 0.45, 0.78]);
+    box([s * 0.09, hy + 0.008, 0.256], [0.019, 0.024, 0.005], [0.04, 0.04, 0.07]);
+    box([s * 0.078, hy + 0.03, 0.261], [0.009, 0.009, 0.003], [1, 1, 1]);
+    box([s * 0.095, hy + 0.084, 0.252], [0.06, 0.006, 0.006], [0.12, 0.08, 0.06]); box([s * 0.15, hy + 0.08, 0.252], [0.008, 0.012, 0.006], [0.12, 0.08, 0.06]);   // eyelid + lashes
+    box([s * 0.1, hy + 0.105, 0.25], [0.058, 0.014, 0.014], HAIRD);
+    box([s * 0.155, hy - 0.06, 0.242], [0.036, 0.024, 0.004], [0.96, 0.58, 0.55]);
+    for (const [fx, fy] of [[0.13, -0.035], [0.17, -0.05], [0.15, -0.075]]) box([s * fx, hy + fy, 0.245], [0.008, 0.008, 0.003], [0.78, 0.5, 0.36]);
+    box([s * 0.25, hy - 0.005, 0.01], [0.025, 0.065, 0.05], SKIN); box([s * 0.262, hy - 0.005, 0.01], [0.006, 0.04, 0.03], SKD);
+    box([s * 0.262, hy + 0.03, 0.03], [0.006, 0.012, 0.012], [0.75, 0.55, 0.42]);                                    // ear fold
+    box([s * 0.066, hy - 0.088, 0.245], [0.016, 0.013, 0.007], [0.62, 0.25, 0.22]);
+    box([s * 0.22, hy + 0.02, 0.17], [0.03, 0.1, 0.06], HAIR);
+  }
+  box([0, hy - 0.025, 0.262], [0.028, 0.034, 0.024], SKD); box([0, hy - 0.05, 0.27], [0.03, 0.01, 0.016], [0.75, 0.55, 0.42]);
+  box([0, hy - 0.1, 0.245], [0.055, 0.014, 0.007], [0.62, 0.25, 0.22]); box([0, hy - 0.112, 0.246], [0.035, 0.006, 0.006], WHITE);
+  box([0, hy + 0.03, -0.05], [0.25, 0.17, 0.2], HAIR); box([0, hy - 0.09, -0.21], [0.22, 0.09, 0.05], HAIR);
+  for (const [fx, fh] of [[-0.17, 0.06], [-0.09, 0.08], [-0.01, 0.05], [0.07, 0.075], [0.15, 0.055]]) box([fx, hy + 0.17 - fh * 0.5, 0.235], [0.042, fh, 0.03], (fx * 100 | 0) % 2 ? HAIR : HAIRD);
+  for (const [bx, by] of [[-0.15, -0.16], [0.0, -0.18], [0.15, -0.15]]) box([bx, hy + by, -0.235], [0.06, 0.05, 0.025], HAIRD);
+  for (const [sx2, sy2] of [[0.245, 0.08], [-0.245, 0.06], [0.245, -0.03], [-0.245, -0.05]]) box([sx2, hy + sy2, -0.08], [0.02, 0.06, 0.09], sy2 > 0 ? HAIR : HAIRD);
+  box([0, hy + 0.2, 0], [0.255, 0.09, 0.255], CAP);
+  box([0, hy + 0.305, -0.02], [0.22, 0.03, 0.22], CAP); box([0, hy + 0.34, -0.02], [0.03, 0.012, 0.03], CAPD);
+  for (const [vx, vz] of [[0.13, 0.13], [-0.13, 0.13], [0.13, -0.13], [-0.13, -0.13]]) box([vx, hy + 0.28, vz], [0.012, 0.012, 0.012], CAPD);   // cap air holes
+  for (const s of [1, -1]) box([s * 0.085, hy + 0.25, 0.256], [0.004, 0.085, 0.004], CAPD);
+  box([0, hy + 0.21, 0.258], [0.055, 0.045, 0.006], WHITE); box([0, hy + 0.21, 0.265], [0.03, 0.025, 0.004], [0.2, 0.4, 0.8]);
+  box([0, hy + 0.125, 0.33], [0.24, 0.018, 0.13], CAP); box([0, hy + 0.105, 0.33], [0.235, 0.004, 0.125], CAPD);
+  box([0, hy + 0.17, -0.258], [0.08, 0.04, 0.006], CAPD);
 }
 // ---------- SHADOW NINJA ----------
-function drawNinja(V, I, o, yaw, sw, riding, aim, t) {
+function drawNinja(V, I, o, yaw, sw, riding, aimIn, t) {
   const { box, seg } = rig(V, I, o, yaw);
+  const A = typeof aimIn === 'object' && aimIn ? aimIn.a : aimIn ? 1 : 0, SL = typeof aimIn === 'object' && aimIn ? aimIn.slash : 0, aim = A > 0.5, drawn = A > 0.04;
   const GI = [0.1, 0.1, 0.12], GI2 = [0.15, 0.15, 0.18], GI3 = [0.06, 0.06, 0.07], WRAP = [0.22, 0.22, 0.25], RED = [0.72, 0.08, 0.1], RED2 = [0.5, 0.05, 0.07], SKIN = [0.86, 0.68, 0.53], STEEL = [0.78, 0.8, 0.84], GOLD = [0.85, 0.68, 0.25];
   const ty = riding ? 0.09 : 0;
   // legs: baggy hakama trousers, wrapped shins, split-toe tabi boots
@@ -12171,14 +12710,34 @@ function drawNinja(V, I, o, yaw, sw, riding, aim, t) {
   // katana on your back: wrapped handle over the right shoulder
   seg([-0.2, tY + 0.48, -0.17], [0.24, tY - 0.38, -0.17], 0.03, 0.02, [0.06, 0.06, 0.06]);          // black saya
   seg([0.17, tY - 0.24, -0.17], [0.235, tY - 0.37, -0.17], 0.032, 0.022, GOLD);                       // kojiri
-  seg([-0.2, tY + 0.48, -0.17], [-0.3, tY + 0.68, -0.17], 0.025, 0.02, RED2);                        // handle
-  for (let i = 0; i < 4; i++) { const k = (i + 0.5) / 4; box([-0.2 - 0.1 * k, tY + 0.48 + 0.2 * k, -0.15], [0.02, 0.01, 0.006], GI3); }
-  box([-0.2, tY + 0.48, -0.17], [0.05, 0.012, 0.05], GOLD);                                           // tsuba guard
+  if (!drawn) {
+    seg([-0.2, tY + 0.48, -0.17], [-0.3, tY + 0.68, -0.17], 0.025, 0.02, RED2);                      // handle
+    for (let i = 0; i < 4; i++) { const k = (i + 0.5) / 4; box([-0.2 - 0.1 * k, tY + 0.48 + 0.2 * k, -0.15], [0.02, 0.01, 0.006], GI3); }
+    box([-0.2, tY + 0.48, -0.17], [0.05, 0.012, 0.05], GOLD);                                         // tsuba guard
+  }
+  // the KATANA in your hands: it slides out over your shoulder, then you hold it up in front (and slash with left-click)
+  const ez = A * A * (3 - 2 * A), lerp = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
+  const sl = SL > 0 ? Math.sin(SL) : 0;
+  const gripF = [0.02, tY - 0.02 - sl * 0.12, 0.42], dirF = [0.03 + sl * 0.5, 0.86 - Math.abs(sl) * 0.55, 0.5 + Math.abs(sl) * 0.4];
+  const gripB = [-0.2, tY + 0.48, -0.17], dirB = [0.44, -0.86, 0];
+  const grip = lerp(gripB, gripF, ez), dRaw = lerp(dirB, dirF, ez), dl = Math.hypot(dRaw[0], dRaw[1], dRaw[2]) || 1, dir = [dRaw[0] / dl, dRaw[1] / dl, dRaw[2] / dl];
+  const at = (k) => [grip[0] + dir[0] * k, grip[1] + dir[1] * k, grip[2] + dir[2] * k];
+  if (drawn) {
+    seg(at(-0.24), at(0), 0.028, 0.022, RED2);                                                        // wrapped handle
+    for (let i = 0; i < 4; i++) { const p = at(-0.21 + i * 0.06); box(p, [0.03, 0.008, 0.03], GI3); }
+    seg(at(-0.005), at(0.02), 0.055, 0.055, GOLD);                                                    // tsuba
+    seg(at(0.02), at(0.86), 0.032, 0.01, STEEL);                                                      // the blade
+    seg(at(0.03), at(0.84), 0.012, 0.012, [0.95, 0.97, 1], 3);                                        // shiny edge
+    seg(at(0.84), at(0.94), 0.02, 0.008, STEEL);                                                      // the tip
+    if (SL > 0 && Math.abs(Math.cos(SL)) > 0.6) for (let k = 0; k < 3; k++) seg(at(0.3 + k * 0.2), at(0.38 + k * 0.2), 0.05, 0.002, [1, 1, 1], 3);   // swoosh
+  }
   seg([-0.28, tY + 0.28, -0.14], [0.28, tY - 0.25, 0.13], 0.025, 0.008, RED2);                       // sword strap
   // arms: sleeves, wrapped forearms; held low and ready, the left a little forward
   for (const s of [1, -1]) {
     const sh = [s * 0.33, tY + 0.27, 0], fw = riding ? 0.22 : (aim ? (s === -1 ? 0.35 : 0.2) : -sw * s * 0.3);
-    const el = [s * 0.37, tY + 0.02, fw * 0.5], hand = aim ? [s * 0.2, tY + 0.05, 0.38] : [s * 0.37, tY - 0.22, fw];
+    const rest = [s * 0.37, tY - 0.22, fw], gripHand = s === 1 ? at(-0.06) : at(-0.19);   // both hands on the handle
+    const hand = drawn ? (s === 1 || A > 0.6 ? lerp(rest, gripHand, s === 1 ? Math.min(1, A * 1.6) : (A - 0.6) / 0.4) : rest) : rest;
+    const el = [s * 0.37, tY + 0.02, (fw + (drawn ? hand[2] : 0)) * 0.5];
     seg(sh, el, 0.1, 0.1, GI); box([sh[0], sh[1] - 0.02, 0], [0.105, 0.08, 0.105], GI);
     seg(el, hand, 0.08, 0.08, WRAP);
     for (let i = 1; i < 5; i++) { const k = i / 5; box([el[0] + (hand[0] - el[0]) * k, el[1] + (hand[1] - el[1]) * k, el[2] + (hand[2] - el[2]) * k], [0.083, 0.008, 0.083], GI3); }
@@ -12197,6 +12756,11 @@ function drawNinja(V, I, o, yaw, sw, riding, aim, t) {
   box([0, hy + 0.12, -0.25], [0.05, 0.045, 0.012], RED2);
   for (const s of [1, -1]) { const w = Math.sin(t * 5 + s) * 0.06; seg([0, hy + 0.12, -0.26], [s * 0.1 + w, hy - 0.05 + w * 0.5, -0.45], 0.025, 0.004, s > 0 ? RED : RED2); }
   box([0, hy + 0.12, 0.248], [0.04, 0.03, 0.004], STEEL);   // metal plate on the headband
+  // extra ninja detail: stitched gi edges, wrapped fingers, a kunai on the hip, ankle ties, a hood knot
+  for (let k = 0; k < 8; k++) box([-0.2 + k * 0.055, tY - 0.31, 0.135], [0.012, 0.004, 0.004], GI2);
+  for (const s of [1, -1]) { box([s * 0.26, tY + 0.15, 0.131], [0.004, 0.15, 0.004], GI3); box([s * 0.125, 0.33, 0.104], [0.06, 0.008, 0.004], RED2); }
+  seg([-0.24, tY - 0.3, 0.08], [-0.27, tY - 0.5, 0.11], 0.015, 0.012, [0.2, 0.2, 0.22]); seg([-0.27, tY - 0.5, 0.11], [-0.29, tY - 0.62, 0.13], 0.012, 0.004, STEEL); box([-0.235, tY - 0.28, 0.075], [0.018, 0.018, 0.018], STEEL);   // kunai
+  box([0, hy + 0.12, -0.26], [0.03, 0.03, 0.02], RED);
   box([0, hy + 0.12, 0.252], [0.025, 0.004, 0.002], GI3);
 }
 // ---------- ASTRONAUT ----------
@@ -12254,13 +12818,321 @@ function drawAstro(V, I, o, yaw, sw, riding, aim, t) {
   box([-0.08, hy + 0.07, 0.279], [0.07, 0.02, 0.002], [1, 0.95, 0.8], 3); box([-0.12, hy + 0.03, 0.279], [0.02, 0.04, 0.002], [1, 0.92, 0.7], 3);
   box([0.1, hy - 0.1, 0.279], [0.03, 0.012, 0.002], [0.7, 0.5, 0.2]);
   box([0, hy + 0.18, 0.272], [0.21, 0.02, 0.008], SUIT2);
+  // extra astronaut detail: panel seams, knee pads, a mission patch, a hose, a wrist computer, boot treads
+  for (const s of [1, -1]) { box([s * 0.13, 0.5, 0.115], [0.075, 0.06, 0.012], SUIT2); box([s * 0.13, 0.5, 0.128], [0.05, 0.004, 0.004], SEAM);   // knee pads
+    for (let k = 0; k < 4; k++) box([s * 0.13, 0.01, 0.05 - k * 0.06], [0.11, 0.006, 0.012], DK); }                        // boot treads
+  for (let k = 0; k < 3; k++) box([0, tY - 0.2 + k * 0.15, 0.137], [0.24, 0.004, 0.004], SEAM);                            // suit panel seams
+  box([-0.16, tY + 0.18, 0.14], [0.05, 0.05, 0.006], BLU); box([-0.16, tY + 0.18, 0.145], [0.03, 0.006, 0.004], [0.95, 0.95, 0.95]); box([-0.16, tY + 0.18, 0.145], [0.006, 0.03, 0.004], ORG);   // mission patch
+  seg([0.2, tY + 0.1, -0.15], [0.12, tY - 0.12, 0.16], 0.02, 0.02, MET);                                                    // air hose
+  box([-0.37, tY - 0.12, 0.0], [0.06, 0.035, 0.07], DK); box([-0.37, tY - 0.12, 0.072], [0.04, 0.025, 0.004], [0.3, 0.9, 0.5], 3);   // wrist computer
   box([0, hy + 0.21, 0.2], [0.03, 0.02, 0.06], [0.95, 0.95, 0.9], 3);   // helmet lamp
 }
+// ---------- shared face + helpers for the newer looks ----------
+const lerp3 = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
+const norm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+function faceBits(box, hy, c) {
+  const WHITE = [0.98, 0.98, 0.97], LIP = [0.62, 0.25, 0.22];
+  box([0, hy - 0.27, 0], [0.09, 0.04, 0.09], c.skd);   // neck
+  box([0, hy, 0], [0.24, 0.24, 0.24], c.skin);
+  for (const s of [1, -1]) {
+    box([s * 0.095, hy + 0.02, 0.243], [0.056, 0.062, 0.008], WHITE);
+    box([s * 0.09, hy + 0.01, 0.25], [0.036, 0.044, 0.007], c.eye || [0.36, 0.24, 0.14]);
+    box([s * 0.09, hy + 0.008, 0.256], [0.019, 0.024, 0.005], [0.04, 0.04, 0.07]);
+    box([s * 0.078, hy + 0.03, 0.261], [0.009, 0.009, 0.003], [1, 1, 1]);
+    box([s * 0.095, hy + 0.084, 0.252], [0.06, 0.006, 0.006], [0.12, 0.08, 0.06]);
+    box([s * 0.1, hy + 0.105, 0.25], [0.058, 0.014, 0.014], c.brow);
+    box([s * 0.155, hy - 0.06, 0.242], [0.036, 0.024, 0.004], [0.96, 0.58, 0.55]);
+    box([s * 0.25, hy - 0.005, 0.01], [0.025, 0.065, 0.05], c.skin); box([s * 0.262, hy - 0.005, 0.01], [0.006, 0.04, 0.03], c.skd);
+    box([s * 0.066, hy - 0.088, 0.245], [0.016, 0.013, 0.007], LIP);
+  }
+  box([0, hy - 0.025, 0.262], [0.028, 0.034, 0.024], c.skd); box([0, hy - 0.05, 0.27], [0.03, 0.01, 0.016], [0.75, 0.55, 0.42]);
+  box([0, hy - 0.1, 0.245], [0.055, 0.014, 0.007], LIP); box([0, hy - 0.112, 0.246], [0.035, 0.006, 0.006], WHITE);
+}
+// ---------- CHEF ----------
+function drawChef(V, I, o, yaw, sw, riding, aim, t) {
+  const { box, seg } = rig(V, I, o, yaw);
+  const WH = [0.97, 0.97, 0.95], WH2 = [0.87, 0.87, 0.85], WH3 = [0.74, 0.74, 0.73], BLK = [0.12, 0.12, 0.14], CHK = [0.88, 0.88, 0.86], SKIN = [0.94, 0.76, 0.6], SKD = [0.84, 0.63, 0.48];
+  const RED = [0.84, 0.16, 0.15], REDD = [0.6, 0.1, 0.1], WOOD = [0.66, 0.45, 0.24], STEEL = [0.8, 0.82, 0.86], MUST = [0.13, 0.07, 0.03], HAIR = [0.32, 0.2, 0.1], CLOG = [0.14, 0.14, 0.16];
+  const ty = riding ? 0.09 : 0;
+  // legs: black-and-white checkered chef trousers, shiny black clogs
+  for (const s of [1, -1]) {
+    if (riding) { box([s * 0.24, 0.62, 0.12], [0.11, 0.11, 0.22], CHK); box([s * 0.26, 0.42, 0.3], [0.105, 0.2, 0.105], CHK); box([s * 0.26, 0.16, 0.33], [0.115, 0.05, 0.14], CLOG); continue; }
+    const x = s * 0.12, lz = sw * s * 0.25, kz = lz * 0.9;
+    box([x, 0.05, lz + 0.03], [0.115, 0.05, 0.15], CLOG); box([x, 0.005, lz + 0.03], [0.118, 0.006, 0.152], [0.05, 0.05, 0.05]);
+    box([x - 0.03, 0.095, lz + 0.12], [0.04, 0.008, 0.03], [0.34, 0.34, 0.38]);   // shine on the clog
+    box([x, 0.42, kz], [0.105, 0.3, 0.105], CHK);
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 3; c++) if ((r + c) % 2 === 0) {
+      const yy = 0.16 + r * 0.09;
+      box([x - 0.07 + c * 0.07, yy, kz + 0.106], [0.035, 0.045, 0.003], BLK); box([x + s * 0.106, yy, kz - 0.07 + c * 0.07], [0.003, 0.045, 0.035], BLK);
+      box([x - 0.07 + c * 0.07, yy, kz - 0.106], [0.035, 0.045, 0.003], BLK);
+    }
+  }
+  box([0, 0.75 + ty, 0], [0.25, 0.07, 0.13], CHK);
+  // white double-breasted chef jacket: two rows of buttons, a mandarin collar, a red neckerchief, a pen and a thermometer
+  const tY = 1.1 + ty;
+  box([0, tY, 0], [0.255, 0.32, 0.13], WH);
+  box([0.05, tY + 0.02, 0.133], [0.17, 0.27, 0.004], WH); box([-0.12, tY + 0.02, 0.138], [0.004, 0.27, 0.004], WH3);
+  for (let k = 0; k < 4; k++) for (const bx of [-0.06, 0.15]) { box([bx, tY + 0.2 - k * 0.11, 0.14], [0.018, 0.018, 0.006], BLK); box([bx - 0.005, tY + 0.205 - k * 0.11, 0.147], [0.006, 0.006, 0.002], [0.4, 0.4, 0.45]); }
+  box([0, tY - 0.31, 0], [0.258, 0.02, 0.135], WH2);
+  box([0, tY + 0.34, 0], [0.19, 0.045, 0.125], WH); box([0, tY + 0.38, 0], [0.192, 0.006, 0.127], WH3);   // collar
+  box([0, tY + 0.3, 0.135], [0.11, 0.035, 0.02], RED); box([0, tY + 0.24, 0.15], [0.045, 0.05, 0.012], RED); box([0, tY + 0.2, 0.155], [0.022, 0.03, 0.008], REDD);   // neckerchief + knot
+  box([-0.17, tY + 0.13, 0.136], [0.05, 0.05, 0.004], WH2);
+  box([-0.19, tY + 0.2, 0.142], [0.009, 0.045, 0.009], BLK); box([-0.15, tY + 0.21, 0.142], [0.007, 0.055, 0.007], STEEL); box([-0.15, tY + 0.27, 0.142], [0.012, 0.012, 0.012], RED);
+  for (let k = 0; k < 2; k++) box([0.17, tY + 0.17 - k * 0.025, 0.139], [0.055 - k * 0.015, 0.006, 0.002], [0.2, 0.3, 0.7]);   // embroidered name
+  for (let k = 0; k < 6; k++) box([0, tY - 0.25 + k * 0.1, -0.132], [0.2, 0.004, 0.003], WH2);   // back fabric folds
+  // apron that swings as you walk, with a pocket, a wooden spoon and a bow in the back
+  const az = (riding ? 0.2 : 0.14 + Math.abs(sw) * 0.24);
+  box([0, 0.62 + ty, az], [0.22, 0.17, 0.008], WH); box([0, 0.46 + ty, az + 0.002], [0.222, 0.008, 0.008], WH3);
+  box([0, 0.58 + ty, az + 0.01], [0.12, 0.06, 0.004], WH2); box([0, 0.64 + ty, az + 0.015], [0.122, 0.004, 0.003], WH3);
+  box([0.06, 0.67 + ty, az + 0.017], [0.01, 0.06, 0.004], WOOD); box([0.06, 0.74 + ty, az + 0.019], [0.024, 0.022, 0.007], WOOD);
+  box([0, 0.8 + ty, 0], [0.262, 0.02, 0.142], WH2);
+  for (const s of [1, -1]) box([s * 0.05, 0.8 + ty, -0.155], [0.045, 0.03, 0.012], WH); box([0, 0.8 + ty, -0.158], [0.015, 0.02, 0.015], WH2);
+  for (const s of [1, -1]) box([s * 0.03, 0.7 + ty, -0.15], [0.012, 0.08, 0.004], WH);
+  // arms: rolled-up white sleeves. right hand: spatula. left hand: frying pan with an egg (right-click to flip it!)
+  const swing = swingT > 0 ? Math.sin(swingT * 14) * 0.5 : 0, flip = Math.max(0, Math.sin(t * 5));
+  const hands = {};
+  for (const s of [1, -1]) {
+    const fw = riding ? 0.22 : aim ? 0.38 : -sw * s * 0.3 + (s === 1 ? swing * 0.6 : 0);
+    const sh = [s * 0.35, tY + 0.24, 0], el = [s * 0.37, tY + 0.0, fw * 0.5], hand = aim ? [s * 0.2, tY + 0.02, 0.42] : [s * 0.37, tY - 0.24, fw];
+    box(sh, [0.11, 0.09, 0.11], WH); seg(sh, el, 0.1, 0.1, WH); seg(el, lerp3(el, hand, 0.6), 0.095, 0.095, WH);
+    seg(lerp3(el, hand, 0.55), lerp3(el, hand, 0.75), 0.108, 0.108, WH2);   // rolled cuff
+    seg(lerp3(el, hand, 0.75), hand, 0.075, 0.075, SKIN);                    // forearm
+    box(hand, [0.06, 0.055, 0.06], SKIN); box([hand[0] - s * 0.05, hand[1] + 0.02, hand[2] + 0.04], [0.02, 0.03, 0.02], SKD);
+    hands[s] = hand;
+  }
+  { const h = hands[1], tip = aim ? [h[0] - 0.12, h[1] + 0.12 + flip * 0.1, h[2] + 0.26] : [h[0] + 0.02, h[1] - 0.28, h[2] + 0.1];
+    seg(h, lerp3(h, tip, 0.7), 0.014, 0.014, WOOD); seg(lerp3(h, tip, 0.68), tip, 0.05, 0.006, STEEL);
+    for (let k = 0; k < 3; k++) seg(lerp3(h, tip, 0.74 + k * 0.08), lerp3(h, tip, 0.76 + k * 0.08), 0.035, 0.008, [0.55, 0.56, 0.6]); }   // spatula slots
+  { const h = hands[-1], c = aim ? [h[0] + 0.02, h[1] - 0.01, h[2] + 0.24] : [h[0] - 0.04, h[1] - 0.02, h[2] + 0.24];
+    seg(h, [c[0], c[1], c[2] - 0.13], 0.018, 0.014, BLK);
+    box(c, [0.13, 0.015, 0.13], BLK); for (const [dx, dz, w, d] of [[0, 0.13, 0.13, 0.01], [0, -0.13, 0.13, 0.01], [0.13, 0, 0.01, 0.13], [-0.13, 0, 0.01, 0.13]]) box([c[0] + dx, c[1] + 0.025, c[2] + dz], [w, 0.025, d], [0.2, 0.2, 0.22]);
+    const ey = c[1] + 0.02 + (aim ? flip * 0.18 : 0);
+    box([c[0] + 0.01, ey, c[2]], [0.075, 0.008, 0.065], WH); box([c[0] + 0.02, ey + 0.012, c[2] - 0.005], [0.028, 0.012, 0.028], [1, 0.74, 0.08]); box([c[0] + 0.012, ey + 0.022, c[2] - 0.012], [0.008, 0.004, 0.008], [1, 0.95, 0.6]); }
+  // head: rosy cheeks, a curly mustache and the tall puffy chef's hat
+  const hy = 1.7 + ty;
+  faceBits(box, hy, { skin: SKIN, skd: SKD, brow: HAIR });
+  box([0, hy - 0.062, 0.262], [0.1, 0.026, 0.016], MUST); box([0, hy - 0.04, 0.276], [0.03, 0.008, 0.004], [0.3, 0.18, 0.1]);
+  for (const s of [1, -1]) { box([s * 0.115, hy - 0.048, 0.26], [0.03, 0.03, 0.014], MUST); box([s * 0.145, hy - 0.014, 0.258], [0.014, 0.024, 0.012], MUST); box([s * 0.135, hy + 0.008, 0.258], [0.012, 0.01, 0.01], MUST); }
+  box([0, hy + 0.0, -0.06], [0.25, 0.17, 0.2], HAIR); for (const s of [1, -1]) box([s * 0.245, hy - 0.06, 0.15], [0.014, 0.08, 0.05], HAIR);
+  box([0, hy + 0.22, 0], [0.255, 0.05, 0.255], WH); box([0, hy + 0.175, 0], [0.257, 0.006, 0.257], WH3);   // hat band
+  box([0, hy + 0.4, 0], [0.23, 0.15, 0.23], WH);
+  for (let k = 0; k < 8; k++) { const p = -0.2 + k * 0.057; box([p, hy + 0.4, 0.232], [0.006, 0.15, 0.004], WH3); box([p, hy + 0.4, -0.232], [0.006, 0.15, 0.004], WH3); box([0.232, hy + 0.4, p], [0.004, 0.15, 0.006], WH3); box([-0.232, hy + 0.4, p], [0.004, 0.15, 0.006], WH3); }
+  box([0, hy + 0.58, 0], [0.27, 0.06, 0.27], WH);
+  for (const [px, pz] of [[0.13, 0.13], [-0.13, 0.13], [0.13, -0.13], [-0.13, -0.13]]) box([px, hy + 0.64, pz], [0.12, 0.05, 0.12], (px * pz > 0) ? WH : WH2);
+  box([0, hy + 0.69, 0], [0.16, 0.045, 0.16], WH);
+}
+// ---------- BASEBALL STAR (black + gold) ----------
+function drawBaseball(V, I, o, yaw, sw, riding, aim, t) {
+  const { box, seg } = rig(V, I, o, yaw);
+  const BLK = [0.11, 0.11, 0.13], BLK2 = [0.2, 0.2, 0.23], BLK3 = [0.3, 0.3, 0.34], GOLD = [0.96, 0.76, 0.2], GOLDD = [0.72, 0.52, 0.1], GOLDL = [1, 0.92, 0.55];
+  const WH = [0.96, 0.96, 0.94], GRAY = [0.84, 0.84, 0.87], GRAYD = [0.66, 0.66, 0.7], SKIN = [0.78, 0.56, 0.4], SKD = [0.66, 0.45, 0.31], HAIR = [0.14, 0.09, 0.06], RED = [0.85, 0.15, 0.15], DIRT = [0.6, 0.5, 0.4];
+  const ty = riding ? 0.09 : 0, sp = swingT > 0 ? (swingT % Math.PI) / Math.PI : 0, swinging = sp > 0.02, bat = aim || swinging, st = bat && !riding ? 1 : 0;
+  // ---- legs: cleats with gold studs + swooshes, striped socks, a batting leg guard, pinstriped pants with piping and a dirty knee
+  for (const s of [1, -1]) {
+    if (riding) { box([s * 0.24, 0.62, 0.12], [0.11, 0.11, 0.22], GRAY); box([s * 0.26, 0.42, 0.3], [0.105, 0.2, 0.105], BLK); box([s * 0.26, 0.16, 0.33], [0.115, 0.05, 0.14], BLK); continue; }
+    const x = s * (0.12 + st * 0.06), lz = st ? (s === 1 ? -0.06 : 0.06) : sw * s * 0.25, kz = lz * 0.9;
+    box([x, 0.05, lz + 0.03], [0.115, 0.04, 0.15], BLK); box([x, 0.012, lz + 0.03], [0.117, 0.008, 0.152], GRAYD);
+    for (let k = 0; k < 3; k++) for (const sx of [-0.06, 0.06]) box([x + sx, -0.002, lz - 0.07 + k * 0.08], [0.013, 0.012, 0.013], GOLD);
+    for (const ss of [1, -1]) { box([x + ss * 0.116, 0.045, lz + 0.06], [0.004, 0.012, 0.05], GOLD); box([x + ss * 0.116, 0.062, lz - 0.0], [0.004, 0.012, 0.035], GOLD); }   // swooshes
+    box([x, 0.07, lz - 0.118], [0.07, 0.03, 0.006], GOLD); box([x, 0.093, lz + 0.08], [0.06, 0.006, 0.05], BLK2);
+    for (let k = 0; k < 3; k++) box([x, 0.097, lz + 0.05 + k * 0.03], [0.05, 0.004, 0.006], GOLD);
+    box([x, 0.2, lz], [0.1, 0.12, 0.1], BLK); for (const yy of [0.18, 0.22, 0.26]) box([x, yy, lz], [0.103, 0.008, 0.103], GOLD);
+    if (s === -1) { box([x, 0.24, lz + 0.112], [0.085, 0.12, 0.018], BLK2); box([x, 0.24, lz + 0.131], [0.07, 0.1, 0.004], BLK3); box([x, 0.36, lz + 0.115], [0.09, 0.025, 0.02], BLK2);
+      for (const yy of [0.17, 0.3]) box([x, yy, lz], [0.108, 0.012, 0.108], GOLDD); box([x, 0.24, lz + 0.137], [0.03, 0.03, 0.003], GOLD); }   // batting leg guard
+    box([x, 0.52, kz], [0.108, 0.2, 0.108], GRAY); box([x, 0.33, kz], [0.112, 0.02, 0.112], GRAYD);
+    for (let k = 0; k < 4; k++) { box([x - 0.075 + k * 0.05, 0.53, kz + 0.109], [0.003, 0.19, 0.002], BLK2); box([x - 0.075 + k * 0.05, 0.53, kz - 0.109], [0.003, 0.19, 0.002], BLK2); }
+    box([x + s * 0.109, 0.53, kz], [0.003, 0.19, 0.016], BLK); box([x + s * 0.111, 0.53, kz], [0.002, 0.19, 0.005], GOLD);
+    box([x, 0.43, kz + 0.11], [0.065, 0.05, 0.004], DIRT); box([x + 0.03, 0.4, kz + 0.111], [0.025, 0.02, 0.003], [0.52, 0.42, 0.32]);   // slid into home 😎
+    box([x, 0.64, kz - 0.11], [0.05, 0.045, 0.004], GRAY); box([x, 0.68, kz - 0.112], [0.05, 0.006, 0.003], GRAYD); box([x, 0.665, kz - 0.115], [0.008, 0.008, 0.003], BLK);
+  }
+  // ---- hips + belt with gold buckle, a glove clipped to the back, a towel in the back pocket
+  box([0, 0.72 + ty, 0], [0.25, 0.06, 0.13], GRAY);
+  box([0, 0.775 + ty, 0], [0.258, 0.03, 0.138], BLK); box([0, 0.775 + ty, 0.141], [0.04, 0.026, 0.006], GOLD); box([0, 0.775 + ty, 0.148], [0.02, 0.012, 0.003], GOLDD);
+  for (const s of [1, -1]) { box([s * 0.17, 0.775 + ty, 0.14], [0.012, 0.034, 0.006], GRAY); box([s * 0.1, 0.775 + ty, -0.14], [0.012, 0.034, 0.006], GRAY); }
+  box([0.13, 0.7 + ty, -0.18], [0.085, 0.09, 0.04], BLK2); for (let k = 0; k < 4; k++) box([0.075 + k * 0.037, 0.8 + ty, -0.18], [0.016, 0.03, 0.035], k % 2 ? BLK2 : BLK3);
+  for (let k = 0; k < 4; k++) box([0.08 + k * 0.035, 0.76 + ty, -0.222], [0.006, 0.006, 0.003], GOLD); box([0.13, 0.66 + ty, -0.222], [0.04, 0.02, 0.003], GOLD);
+  box([-0.13, 0.63 + ty, -0.135], [0.045, 0.09, 0.006], WH); box([-0.13, 0.6 + ty, -0.142], [0.046, 0.012, 0.003], GOLD);
+  // ---- black jersey: gold pinstripes + piping, gold buttons, a big gold G, a gold chain, and a big 7 on the back
+  const tY = 1.1 + ty;
+  box([0, tY, 0], [0.25, 0.3, 0.125], BLK);
+  for (let k = 0; k < 9; k++) { const px = -0.22 + k * 0.055; if (Math.abs(px) > 0.035) box([px, tY, 0.127], [0.0025, 0.3, 0.002], GOLDD); box([px, tY, -0.127], [0.0025, 0.3, 0.002], GOLDD); }
+  box([0, tY, 0.129], [0.028, 0.3, 0.003], BLK); for (const s of [1, -1]) box([s * 0.03, tY, 0.131], [0.004, 0.3, 0.002], GOLD);
+  for (let k = 0; k < 5; k++) { box([0, tY + 0.2 - k * 0.1, 0.134], [0.011, 0.011, 0.004], GOLD); box([0.003, tY + 0.203 - k * 0.1, 0.138], [0.004, 0.004, 0.002], GOLDL); }
+  for (const s of [1, -1]) { seg([s * 0.13, tY + 0.3, 0.128], [0, tY + 0.16, 0.13], 0.003, 0.014, GOLD); box([s * 0.252, tY, 0], [0.003, 0.3, 0.006], GOLD); }
+  box([0, tY + 0.27, 0.126], [0.06, 0.04, 0.004], SKIN);
+  // the G
+  const G1 = (x, y, w, h) => box([-0.15 + x, tY + 0.13 + y, 0.133], [w, h, 0.003], GOLD);
+  G1(0, 0.05, 0.05, 0.012); G1(-0.04, 0, 0.012, 0.055); G1(0, -0.05, 0.05, 0.012); G1(0.04, -0.025, 0.012, 0.03); G1(0.02, -0.01, 0.025, 0.01); G1(0.04, 0.04, 0.012, 0.012);
+  box([-0.15, tY + 0.13, 0.131], [0.065, 0.07, 0.002], BLK2);
+  // gold chain + pendant
+  for (let k = -3; k <= 3; k++) box([k * 0.02, tY + 0.3 - (3 - Math.abs(k)) * 0.018, 0.137], [0.009, 0.006, 0.004], k % 2 ? GOLD : GOLDL);
+  box([0, tY + 0.21, 0.14], [0.02, 0.02, 0.005], GOLDL); box([0, tY + 0.21, 0.146], [0.008, 0.008, 0.002], WH);
+  // back: name bar + a big 7 with a white outline
+  for (let k = 0; k < 5; k++) box([-0.1 + k * 0.05, tY + 0.23, -0.131], [0.016, 0.014, 0.003], GOLD);
+  box([0, tY + 0.12, -0.13], [0.115, 0.034, 0.002], WH); seg([-0.09, tY + 0.12, -0.131], [0.05, tY - 0.2, -0.131], 0.002, 0.036, WH);
+  box([0, tY + 0.12, -0.133], [0.1, 0.022, 0.003], GOLD); seg([-0.08, tY + 0.12, -0.134], [0.045, tY - 0.18, -0.134], 0.003, 0.024, GOLD);
+  box([0, tY - 0.3, 0], [0.252, 0.02, 0.128], BLK2);
+  // ---- arms: short sleeves with gold trim, gold batting gloves, a sweatband, an elbow guard on the lead arm
+  const hands = {};
+  const STANCE = [0.14, tY + 0.13, 0.18], CONTACT = [0.0, tY - 0.02, 0.36], FOLLOW = [-0.18, tY + 0.14, 0.16];
+  const bh = sp < 0.45 ? lerp3(STANCE, CONTACT, sp / 0.45) : lerp3(CONTACT, FOLLOW, (sp - 0.45) / 0.55);
+  const dStance = [0.25 + Math.sin(t * 6) * 0.08, 0.9, -0.45], dContact = [-0.25, 0.05, 1], dFollow = [-0.75, 0.45, -0.5];
+  const bd = norm3(!swinging ? dStance : sp < 0.45 ? lerp3(dStance, dContact, sp / 0.45) : lerp3(dContact, dFollow, (sp - 0.45) / 0.55));
+  // idle: bat on the shoulder (with a twirl every few seconds), and the other hand tosses a ball up and catches it
+  const tw = (t % 4.5) / 4.5, twA = tw < 0.14 ? tw / 0.14 * Math.PI * 2 : 0, r0 = norm3([0.08, 0.95, -0.6]);
+  const rd = [r0[0], r0[1] * Math.cos(twA) - r0[2] * Math.sin(twA), r0[1] * Math.sin(twA) + r0[2] * Math.cos(twA)];
+  const toss = Math.abs(Math.sin(t * 3.1)), catchDip = Math.pow(1 - toss, 8) * 0.03;
+  for (const s of [1, -1]) {
+    const fw = riding ? 0.22 : -sw * s * 0.3, sh = [s * 0.35, tY + 0.24, 0];
+    let hand;
+    if (bat) hand = s === 1 ? bh : [bh[0] + bd[0] * 0.09, bh[1] + bd[1] * 0.09, bh[2] + bd[2] * 0.09];
+    else if (s === 1) hand = twA ? [0.32, tY + 0.0, 0.2] : [0.3, tY + 0.02, 0.16];
+    else hand = riding ? [-0.37, tY - 0.24, fw] : [-0.3, tY - 0.06 - catchDip, 0.24];
+    const el = [s * 0.37, tY - 0.02, (fw + hand[2]) * 0.4];
+    box(sh, [0.11, 0.09, 0.11], BLK); seg(sh, lerp3(sh, el, 0.7), 0.1, 0.1, BLK); seg(lerp3(sh, el, 0.68), lerp3(sh, el, 0.8), 0.104, 0.104, GOLD);
+    seg(lerp3(sh, el, 0.8), el, 0.08, 0.08, SKIN);
+    if (s === -1) { box(el, [0.09, 0.07, 0.09], BLK2); box([el[0] - 0.088, el[1], el[2]], [0.006, 0.05, 0.05], GOLD); }   // elbow guard
+    seg(el, hand, 0.075, 0.075, SKIN);
+    if (s === 1) seg(lerp3(el, hand, 0.72), lerp3(el, hand, 0.86), 0.083, 0.083, GOLD);   // sweatband
+    box(hand, [0.064, 0.058, 0.064], GOLD); box([hand[0], hand[1] - 0.06, hand[2]], [0.068, 0.014, 0.068], BLK); box([hand[0], hand[1], hand[2] + 0.065], [0.03, 0.02, 0.003], BLK);
+    hands[s] = hand;
+  }
+  // ---- the bat: light ash wood with grain, a black + gold label, a black end cap, a gold knob and striped grip tape
+  { const h = hands[1], d = bat ? bd : twA ? rd : r0, at = (k) => [h[0] + d[0] * k, h[1] + d[1] * k, h[2] + d[2] * k];
+    box(at(-0.07), [0.034, 0.02, 0.034], GOLD); seg(at(-0.065), at(-0.045), 0.03, 0.03, BLK);
+    for (let k = 0; k < 6; k++) seg(at(-0.045 + k * 0.04), at(-0.025 + k * 0.04), 0.021, 0.021, k % 2 ? GOLD : BLK2);   // grip tape
+    const ASH = [0.88, 0.72, 0.46], ASHD = [0.7, 0.54, 0.3];
+    seg(at(0.2), at(0.42), 0.027, 0.027, ASH); seg(at(0.42), at(0.8), 0.04, 0.04, ASH);
+    for (const k of [0.3, 0.47, 0.71]) seg(at(k), at(k + 0.012), 0.041, 0.041, ASHD);   // wood grain rings
+    seg(at(0.5), at(0.6), 0.042, 0.042, BLK); seg(at(0.52), at(0.58), 0.043, 0.043, GOLD);   // black + gold label
+    seg(at(0.78), at(0.83), 0.038, 0.038, BLK);   // black end cap
+    if (swinging && sp > 0.3 && sp < 0.65) for (let k = 0; k < 3; k++) seg(at(0.35 + k * 0.18), at(0.45 + k * 0.18), 0.06, 0.003, [1, 1, 1], 3); }
+  // ---- the tossed ball
+  if (!bat && !riding) { const h = hands[-1], by = h[1] + 0.07 + toss * 0.42 + catchDip, sp2 = t * 7;
+    box([h[0], by, h[2]], [0.035, 0.035, 0.035], WH);
+    box([h[0] + Math.sin(sp2) * 0.036, by, h[2] + Math.cos(sp2) * 0.036], [0.006, 0.03, 0.006], RED); box([h[0] - Math.sin(sp2) * 0.036, by, h[2] - Math.cos(sp2) * 0.036], [0.006, 0.03, 0.006], RED); }
+  // ---- head: eye black, hair poking out, a glossy black batting helmet with an ear flap, a gold G and vents... and the bubble gum
+  const hy = 1.7 + ty;
+  faceBits(box, hy, { skin: SKIN, skd: SKD, brow: HAIR, eye: [0.25, 0.16, 0.1] });
+  for (const s of [1, -1]) box([s * 0.09, hy - 0.05, 0.245], [0.045, 0.013, 0.004], BLK);
+  box([0, hy - 0.02, -0.07], [0.25, 0.12, 0.19], HAIR); for (const [bx, by] of [[-0.12, -0.13], [0.0, -0.15], [0.12, -0.12]]) box([bx, hy + by, -0.235], [0.05, 0.04, 0.02], HAIR);
+  box([0.245, hy - 0.04, 0.13], [0.012, 0.06, 0.05], HAIR);
+  box([0, hy + 0.17, 0], [0.268, 0.13, 0.272], BLK); box([0, hy + 0.31, -0.01], [0.232, 0.03, 0.238], BLK);
+  box([0, hy + 0.322, -0.01], [0.022, 0.014, 0.24], GOLD); box([0, hy + 0.17, -0.274], [0.022, 0.12, 0.004], GOLD);
+  for (const [vx, vz] of [[0.1, 0.08], [-0.1, 0.08], [0.1, -0.1], [-0.1, -0.1]]) box([vx, hy + 0.338, vz], [0.025, 0.004, 0.014], BLK3);
+  box([-0.08, hy + 0.338, 0.06], [0.06, 0.004, 0.09], [0.48, 0.48, 0.54]); box([-0.27, hy + 0.22, 0.05], [0.003, 0.05, 0.1], [0.42, 0.42, 0.48]);   // shine
+  box([0, hy + 0.11, 0.32], [0.21, 0.016, 0.075], BLK); box([0, hy + 0.1, 0.32], [0.205, 0.004, 0.07], BLK2);
+  box([0.272, hy - 0.02, 0.02], [0.03, 0.14, 0.14], BLK); box([0.304, hy - 0.0, 0.02], [0.004, 0.045, 0.045], BLK3); box([0.306, hy - 0.0, 0.02], [0.003, 0.025, 0.025], [0.05, 0.05, 0.06]);
+  box([0.272, hy - 0.16, 0.08], [0.025, 0.02, 0.08], BLK);   // ear flap + jaw piece
+  const G2 = (x, y, w, h) => box([x, hy + 0.2 + y, 0.274], [w, h, 0.003], GOLD);
+  G2(0, 0.035, 0.035, 0.009); G2(-0.028, 0, 0.009, 0.04); G2(0, -0.035, 0.035, 0.009); G2(0.028, -0.017, 0.009, 0.02); G2(0.014, -0.006, 0.016, 0.007);
+  const gum = Math.sin(t * 0.9) * 0.11;
+  if (gum > 0.012) { box([0, hy - 0.1, 0.27 + gum], [gum, gum, gum], [1, 0.55, 0.75]); box([-gum * 0.4, hy - 0.1 + gum * 0.45, 0.27 + gum * 1.9], [gum * 0.25, gum * 0.2, 0.004], [1, 0.85, 0.92]); }
+}
+// ---------- KNIGHT ----------
+function drawKnight(V, I, o, yaw, sw, riding, aim, t) {
+  const { box, seg } = rig(V, I, o, yaw);
+  const ST = [0.72, 0.74, 0.79], STD = [0.5, 0.52, 0.58], STL = [0.9, 0.92, 0.96], MAIL = [0.46, 0.47, 0.52], MAILD = [0.3, 0.31, 0.35];
+  const BLUE = [0.16, 0.26, 0.64], BLUED = [0.1, 0.16, 0.42], GOLD = [0.94, 0.76, 0.26], RED = [0.76, 0.1, 0.12], REDD = [0.52, 0.06, 0.08], LEATH = [0.42, 0.26, 0.14], DARK = [0.05, 0.05, 0.07];
+  const ty = riding ? 0.09 : 0;
+  // legs: pointed sabatons, greaves with a ridge, winged knee cops, cuisses with gold rivets
+  for (const s of [1, -1]) {
+    if (riding) { box([s * 0.24, 0.62, 0.12], [0.115, 0.115, 0.22], ST); box([s * 0.26, 0.42, 0.3], [0.11, 0.2, 0.11], ST); box([s * 0.26, 0.16, 0.34], [0.12, 0.05, 0.15], STD); continue; }
+    const x = s * 0.12, lz = sw * s * 0.25, kz = lz * 0.9;
+    box([x, 0.04, lz + 0.03], [0.12, 0.04, 0.16], ST); box([x, 0.04, lz + 0.2], [0.07, 0.03, 0.03], STD);
+    for (let k = 0; k < 4; k++) box([x, 0.08, lz + 0.12 - k * 0.045], [0.115, 0.008, 0.02], k % 2 ? STD : STL);
+    box([x, 0.24, lz], [0.11, 0.14, 0.11], ST); box([x, 0.24, lz + 0.112], [0.014, 0.14, 0.006], STL); box([x + s * 0.112, 0.24, lz], [0.004, 0.13, 0.03], STD);
+    box([x, 0.41, lz + 0.03], [0.116, 0.045, 0.12], STL); box([x + s * 0.12, 0.41, lz + 0.03], [0.012, 0.055, 0.065], STD); box([x, 0.41, lz + 0.152], [0.02, 0.02, 0.005], GOLD);
+    box([x, 0.58, kz], [0.112, 0.13, 0.112], ST);
+    for (const rx of [-0.07, 0.07]) box([x + rx, 0.66, kz + 0.114], [0.008, 0.008, 0.004], GOLD);
+    box([x, 0.5, kz + 0.113], [0.1, 0.005, 0.003], STD);
+  }
+  // chainmail skirt
+  box([0, 0.72 + ty, 0], [0.27, 0.1, 0.15], MAIL);
+  for (let k = 0; k < 4; k++) { const yy = 0.65 + k * 0.045 + ty; box([0, yy, 0.152], [0.27, 0.004, 0.003], MAILD); box([0, yy, -0.152], [0.27, 0.004, 0.003], MAILD); box([0.272, yy, 0], [0.003, 0.004, 0.15], MAILD); box([-0.272, yy, 0], [0.003, 0.004, 0.15], MAILD); }
+  // breastplate under a blue tabard with a gold cross, belt, gorget, layered pauldrons
+  const tY = 1.1 + ty;
+  box([0, tY, 0], [0.26, 0.32, 0.14], ST);
+  box([0, tY - 0.06, 0.143], [0.17, 0.34, 0.004], BLUE); box([0, tY - 0.06, -0.143], [0.17, 0.34, 0.004], BLUE);
+  for (const s of [1, -1]) { box([s * 0.172, tY - 0.06, 0.143], [0.006, 0.34, 0.005], GOLD); box([s * 0.172, tY - 0.06, -0.143], [0.006, 0.34, 0.005], GOLD); }
+  box([0, tY - 0.4, 0.143], [0.17, 0.006, 0.005], GOLD);
+  box([0, tY + 0.02, 0.149], [0.03, 0.17, 0.003], GOLD); box([0, tY + 0.09, 0.149], [0.11, 0.03, 0.003], GOLD);
+  box([0, tY + 0.02, -0.149], [0.03, 0.17, 0.003], GOLD); box([0, tY + 0.09, -0.149], [0.11, 0.03, 0.003], GOLD);
+  box([0, tY - 0.24, 0], [0.265, 0.03, 0.152], LEATH); box([0, tY - 0.24, 0.155], [0.035, 0.026, 0.006], GOLD); box([0, tY - 0.24, 0.162], [0.015, 0.012, 0.003], LEATH);
+  seg([-0.24, tY - 0.24, 0.06], [-0.3, tY - 0.72, -0.08], 0.03, 0.02, LEATH); box([-0.24, tY - 0.24, 0.06], [0.04, 0.02, 0.035], GOLD);   // scabbard on the hip
+  box([0, tY + 0.35, 0], [0.18, 0.045, 0.16], STL); box([0, tY + 0.31, 0], [0.2, 0.015, 0.17], STD);
+  for (const s of [1, -1]) {
+    box([s * 0.36, tY + 0.3, 0], [0.145, 0.05, 0.145], ST); box([s * 0.38, tY + 0.23, 0], [0.135, 0.03, 0.138], STD); box([s * 0.39, tY + 0.17, 0], [0.125, 0.03, 0.132], ST);
+    for (const rz of [-0.1, 0, 0.1]) box([s * 0.36, tY + 0.352, rz], [0.01, 0.004, 0.01], GOLD);
+    box([s * 0.26, tY + 0.38, 0], [0.012, 0.04, 0.13], STL);   // neck guard ridge
+  }
+  // the cape: flows behind you and flaps more when you run
+  const flap = Math.sin(t * 3) * 0.03, run = Math.abs(sw);
+  box([0, tY + 0.12, -0.16], [0.25, 0.2, 0.012], RED);
+  for (const s of [1, -1]) box([s * 0.2, tY + 0.33, -0.05], [0.04, 0.03, 0.1], GOLD);   // clasps
+  seg([0, tY - 0.06, -0.165], [0, 0.22 + ty, -0.2 - run * 0.35 + flap], 0.25, 0.012, RED);
+  seg([0, tY - 0.06, -0.18], [0, 0.22 + ty, -0.215 - run * 0.35 + flap], 0.18, 0.006, REDD);
+  seg([0.0, 0.25 + ty, -0.2 - run * 0.35 + flap], [0, 0.2 + ty, -0.21 - run * 0.38 + flap], 0.255, 0.014, GOLD);
+  // arms: steel plates, elbow cops, gauntlets. right: longsword. left: heater shield (right-click: block!)
+  const swing = swingT > 0 ? Math.abs(Math.sin(swingT * 14)) : 0, hands = {};
+  for (const s of [1, -1]) {
+    const fw = riding ? 0.22 : -sw * s * 0.3;
+    const sh = [s * 0.37, tY + 0.2, 0];
+    let hand = [s * 0.38, tY - 0.22, fw + (s === 1 ? 0.12 : 0)];
+    if (s === -1 && aim) hand = [-0.1, tY + 0.05, 0.36];
+    if (s === 1 && swing) hand = lerp3(hand, [0.22, tY + 0.05, 0.36], swing);
+    const el = [s * 0.39, tY - 0.02, (fw + hand[2]) * 0.45];
+    seg(sh, el, 0.105, 0.105, ST); box(el, [0.115, 0.05, 0.115], STL); box([el[0] + s * 0.1, el[1], el[2]], [0.02, 0.06, 0.06], STD);
+    seg(el, hand, 0.095, 0.095, ST); seg(lerp3(el, hand, 0.3), lerp3(el, hand, 0.33), 0.1, 0.1, STD);
+    box(hand, [0.07, 0.065, 0.07], STD); for (let k = 0; k < 3; k++) box([hand[0], hand[1] - 0.05 + k * 0.035, hand[2] + 0.072], [0.06, 0.01, 0.004], STL);
+    hands[s] = hand;
+  }
+  { const h = hands[1], d = norm3(lerp3([0.05, 0.45, 0.9], [-0.55, -0.55, 0.65], swing)), at = (k) => [h[0] + d[0] * k, h[1] + d[1] * k, h[2] + d[2] * k];
+    box(at(-0.13), [0.03, 0.03, 0.03], GOLD); seg(at(-0.12), at(0.0), 0.022, 0.022, LEATH);
+    box(at(0.02), [0.11, 0.022, 0.025], GOLD); box([at(0.02)[0] + 0.1, at(0.02)[1], at(0.02)[2]], [0.02, 0.03, 0.03], GOLD); box([at(0.02)[0] - 0.1, at(0.02)[1], at(0.02)[2]], [0.02, 0.03, 0.03], GOLD);
+    seg(at(0.03), at(0.78), 0.034, 0.008, STL); seg(at(0.05), at(0.62), 0.008, 0.011, STD);
+    seg(at(0.78), at(0.88), 0.016, 0.007, STL);
+    if (swing > 0.4) for (let k = 0; k < 3; k++) seg(at(0.3 + k * 0.2), at(0.38 + k * 0.2), 0.05, 0.002, [1, 1, 1], 3); }
+  { const h = hands[-1], front = !!aim;
+    const c = front ? [h[0], h[1] + 0.05, h[2] + 0.07] : [h[0] - 0.08, h[1] + 0.12, h[2] + 0.02];
+    const U = front ? [1, 0, 0] : [0, 0, 1], N = front ? [0, 0, 1] : [-1, 0, 0];
+    const sb = (du, dy, dn, hw, hh, hd, col, mat) => box([c[0] + U[0] * du + N[0] * dn, c[1] + dy, c[2] + U[2] * du + N[2] * dn], [Math.abs(U[0]) * hw + Math.abs(N[0]) * hd, hh, Math.abs(U[2]) * hw + Math.abs(N[2]) * hd], col, mat);
+    for (const [dy, hh, hw] of [[0.18, 0.06, 0.17], [0.06, 0.06, 0.17], [-0.04, 0.04, 0.155], [-0.12, 0.04, 0.13], [-0.19, 0.03, 0.095], [-0.24, 0.02, 0.05]]) {
+      sb(0, dy, 0, hw, hh, 0.02, ST); sb(0, dy, 0.021, Math.max(0.01, hw - 0.022), hh * (dy > 0.1 ? 0.65 : 1), 0.002, BLUE);
+    }
+    sb(0, 0.0, 0.025, 0.026, 0.2, 0.003, GOLD); sb(0, 0.09, 0.025, 0.12, 0.026, 0.003, GOLD);
+    sb(0, 0.09, 0.03, 0.035, 0.035, 0.008, GOLD); sb(0, 0.09, 0.036, 0.016, 0.016, 0.006, STL);
+    for (const du of [-0.14, 0.14]) sb(du, 0.2, 0.022, 0.01, 0.01, 0.004, GOLD);
+    sb(0, -0.05, 0.023, 0.08, 0.004, 0.002, BLUED); }
+  // the helmet: visor slit with a little glint, breathing holes, a crest ridge, a gold band and a red plume
+  const hy = 1.7 + ty;
+  box([0, hy - 0.27, 0], [0.13, 0.04, 0.13], MAIL);
+  box([0, hy, 0], [0.25, 0.25, 0.25], ST);
+  box([0, hy + 0.27, 0], [0.2, 0.03, 0.2], ST); box([0, hy + 0.29, 0], [0.016, 0.012, 0.21], STL);
+  box([0, hy + 0.04, 0.252], [0.19, 0.02, 0.004], DARK);
+  for (const s of [1, -1]) box([s * 0.08, hy + 0.04, 0.255], [0.016, 0.008, 0.002], [0.75, 0.85, 1], 3);
+  for (const s of [1, -1]) for (let k = 0; k < 6; k++) box([s * (0.08 + (k % 3) * 0.035), hy - 0.07 - Math.floor(k / 3) * 0.04, 0.252], [0.008, 0.008, 0.003], DARK);
+  box([0, hy - 0.02, 0.257], [0.014, 0.2, 0.006], STL);
+  box([0, hy + 0.1, 0.253], [0.24, 0.012, 0.004], STD);
+  for (const s of [1, -1]) { box([s * 0.253, hy, 0], [0.004, 0.2, 0.2], STD); box([s * 0.258, hy + 0.04, 0.0], [0.006, 0.03, 0.03], GOLD); }
+  box([0, hy - 0.22, 0], [0.256, 0.022, 0.256], GOLD);
+  const pw = Math.sin(t * 2.5) * 0.01;
+  for (let k = 0; k < 6; k++) box([0, hy + 0.33 + k * 0.035 - k * k * 0.006, -0.03 - k * 0.045 + pw * k], [0.035 - k * 0.002, 0.04, 0.04], k % 2 ? REDD : RED);
+}
+const NINJA = { a: 0, out: false, slash: 0 };
 function drawMe(V, I, riding, dt) {
   const o = [E.player_x(), E.player_y(), E.player_z()], moving = E.player_speed() > 0.5 && E.player_on_ground();
   if (moving) meWalk += dt * 9;
-  const sw = moving ? Math.sin(meWalk) * 0.45 : 0, aim = rightHeld || mouseHeld || (GUN && GUN.flash > 0);
+  const sw = moving ? Math.sin(meWalk) * 0.45 : 0; let aim = rightHeld || mouseHeld || (GUN && GUN.flash > 0);
   if (VEH.v) return drawLook(MY_LOOK, V, I, o, VEH.v.yaw, 0, true, false, performance.now() / 1000);
+  if (MY_LOOK === 'ninja') {   // right-click: the ninja draws his katana (shing!), left-click while drawn: slash
+    const want = (rightHeld || mouseHeld) && !riding ? 1 : 0;
+    if (want && !NINJA.out) { NINJA.out = true; sfx('katana'); } else if (!want && NINJA.out && NINJA.a < 0.3) NINJA.out = false;
+    NINJA.a += (want - NINJA.a) * Math.min(1, dt * (want ? 10 : 6));
+    NINJA.slash = mouseHeld && NINJA.a > 0.8 ? NINJA.slash + dt * 9 : 0;
+    aim = { a: NINJA.a, slash: NINJA.slash };
+  }
+  RND.myLook = true; RND.myPitch = Math.max(-0.55, Math.min(0.55, pitch)) * 0.8;
   drawLook(MY_LOOK, V, I, o, yaw, sw, riding, aim, performance.now() / 1000);
 }
 function drawGeo(geo, V, I, mode) {
@@ -12619,7 +13491,7 @@ document.body.appendChild(isleNameBox);
 if (location.hash.startsWith('#debug')) window.isleDbg = { go: isleGo, get I() { return ISLE; }, DEFS: ISLE_DEFS, LB: ISLE_LB, NET: ISLE_NET, path: islePath, respawn: isleRespawn, setYaw(y) { yaw = y; } };
 
 // test hook: only when the page is opened with #debug
-if (location.hash.startsWith('#debug')) window.cbg = { openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, VEH, LNET, DODGE, startDodge, dodgeStep, openSheepGames, showAd, FLUID, fluidLv, fluidStep, fluidKey, fluidPush, PIGEON, startPigeon, pigeonStep, sfx, sfxAt, mobVoice, ambStep, AMBI, get BUS() { return BUS; }, vehPlace, vehToggle, isleGo, get ISLE() { return ISLE; }, FISH, fishUse, fishStep, boatWater, SEA, ENDER, STRONGHOLD, shFrames, END, genEnd, endPortalEnter, eyeThrow, pearlThrow, eyeInsert, portalOpen, keys, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
+if (location.hash.startsWith('#debug')) window.cbg = { openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, VEH, LNET, DODGE, startDodge, dodgeStep, openSheepGames, showAd, FLUID, fluidLv, fluidStep, fluidKey, fluidPush, PIGEON, startPigeon, pigeonStep, sfx, sfxAt, mobVoice, ambStep, AMBI, get BUS() { return BUS; }, vehPlace, vehToggle, buildDog, RND, setMyLook: (l) => { MY_LOOK = l; }, syncSlots, slotAct, isleGo, get ISLE() { return ISLE; }, FISH, fishUse, fishStep, boatWater, SEA, ENDER, STRONGHOLD, shFrames, shPlan, shChestOpen, SH, END, genEnd, endPortalEnter, eyeThrow, pearlThrow, eyeInsert, portalOpen, keys, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
 
 // ---------- loop ----------
 setHotbar(LOBBY_SLOTS);
@@ -12689,9 +13561,10 @@ function frameInner(now) {
     const p = fluidPush(px, py + 0.2, pz); if (p) { fx += p.x * 0.6; fz += p.z * 0.6; }
     if (fluidLv(Math.floor(px), Math.floor(py + 0.4), Math.floor(pz), 1) >= 0) { fx *= 0.4; fz *= 0.4; }
     if (E.player_on_ground() && E.get_block(Math.floor(px), Math.floor(py - 0.2), Math.floor(pz)) === SOUL_SAND) { fx *= 0.5; fz *= 0.5; } } catch (e) {} }
+  if (playing && !blocked && !VEH.v) try { poopStep(dt) && (fx *= 0.4, fz *= 0.4); } catch (e) {}
   if (lobby) dragonFly(dt, ridingNow && playing && !blocked ? jump : 0, ridingNow);
   const inVeh = vehStep(dt);
-  try { fishStep(dt); enderStep(dt); if (scene === 'survival' && G) endStep(dt); } catch (e) { console.error(e); }
+  try { fishStep(dt); enderStep(dt); shStep(dt); if (scene === 'survival' && G) endStep(dt); } catch (e) { console.error(e); }
   try { ambStep(dt); } catch (e) {}
   const ret = joining || inVeh ? 0 : E.player_step(dt, fx, fz, scene === 'duo' ? 0 : jump, sprint);
   if (!joining && !inVeh) try { seaEdge(dt); } catch (e) {}
@@ -12784,7 +13657,7 @@ function frameInner(now) {
   // world
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE);
   gl.useProgram(prog.p);
-  gl.uniformMatrix4fv(prog.u.uVP, false, VP); gl.uniform3fv(prog.u.uEye, eye); gl.uniform1f(prog.u.uTime, T); gl.uniform3fv(prog.u.uFog, fog); gl.uniform1f(prog.u.uLight, lightK); gl.uniform1f(prog.u.uNB, nether ? 1 : 0);
+  RND.eye = eye; gl.uniformMatrix4fv(prog.u.uVP, false, VP); gl.uniform3fv(prog.u.uEye, eye); gl.uniform1f(prog.u.uTime, T); gl.uniform3fv(prog.u.uFog, fog); gl.uniform1f(prog.u.uLight, lightK); gl.uniform1f(prog.u.uNB, nether ? 1 : 0);
   gl.uniform1f(prog.u.uWave, T);
   gl.depthMask(true); gl.disable(gl.BLEND);
   drawWorldPass(0);
