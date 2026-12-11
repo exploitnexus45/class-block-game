@@ -12549,7 +12549,7 @@ function drawLook(look, V, I, o, yaw, sw, riding, aim, t) {
   const br = Math.sin(t * 2.1 + seed) * (idle ? 0.014 : 0.006), H0 = 1.46 + (riding ? 0.09 : 0), ch = Math.cos(hy), sh = Math.sin(hy), cp = Math.cos(hp), sp = Math.sin(hp);
   RND.A = (p) => {
     let x = p[0], y = p[1], z = p[2];
-    if (y > H0 && Math.abs(x) < 0.36 && z > -0.3 && z < 0.42) { const y0 = y - H0, y1 = y0 * cp + z * sp, z1 = -y0 * sp + z * cp; y = H0 + y1; z = z1; const x2 = x * ch + z * sh, z2 = -x * sh + z * ch; x = x2; z = z2; }   // the head
+    if (y > H0 && Math.abs(x) < 0.36 && z > -0.3 && z < 0.42) { const y0 = y - H0, zz = z - 0.1, y1 = y0 * cp + zz * sp, z1 = -y0 * sp + zz * cp + 0.1; y = H0 + y1; z = z1; const x2 = x * ch + z * sh, z2 = -x * sh + z * ch; x = x2; z = z2; }   // the head
     if (y > 0.85) y += (y - 0.85) * br;   // breathing
     return [x, y, z];
   };
@@ -12654,8 +12654,9 @@ function drawClassic(V, I, o, y, sw, riding) {
   }
   // ---- head
   const hy = 1.7 + ly;
-  box([0, hy - 0.27, 0], [0.09, 0.04, 0.09], SKD);
+  box([0, hy - 0.28, 0.01], [0.1, 0.05, 0.1], SKD);
   box([0, hy, 0], [0.24, 0.24, 0.24], SKIN);
+  box([0, hy - 0.168, 0.240], [0.07, 0.01, 0.008], SKIN); box([0, hy - 0.186, 0.246], [0.086, 0.009, 0.008], SKIN); box([0, hy - 0.203, 0.251], [0.084, 0.009, 0.008], SKIN); box([0, hy - 0.219, 0.249], [0.07, 0.008, 0.008], SKIN); box([0, hy - 0.232, 0.244], [0.045, 0.006, 0.008], SKIN); box([0, hy - 0.203, 0.26], [0.012, 0.006, 0.002], SKD);   // round chin + dimple
   for (const s of [1, -1]) {
     box([s * 0.095, hy + 0.02, 0.243], [0.056, 0.062, 0.008], WHITE);
     box([s * 0.09, hy + 0.01, 0.25], [0.036, 0.044, 0.007], [0.22, 0.45, 0.78]);
@@ -12838,8 +12839,9 @@ const lerp3 = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, 
 const norm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 function faceBits(box, hy, c) {
   const WHITE = [0.98, 0.98, 0.97], LIP = [0.62, 0.25, 0.22];
-  box([0, hy - 0.27, 0], [0.09, 0.04, 0.09], c.skd);   // neck
+  box([0, hy - 0.28, 0.01], [0.1, 0.05, 0.1], c.skd);   // neck
   box([0, hy, 0], [0.24, 0.24, 0.24], c.skin);
+  box([0, hy - 0.168, 0.240], [0.07, 0.01, 0.008], c.skin); box([0, hy - 0.186, 0.246], [0.086, 0.009, 0.008], c.skin); box([0, hy - 0.203, 0.251], [0.084, 0.009, 0.008], c.skin); box([0, hy - 0.219, 0.249], [0.07, 0.008, 0.008], c.skin); box([0, hy - 0.232, 0.244], [0.045, 0.006, 0.008], c.skin); box([0, hy - 0.203, 0.26], [0.012, 0.006, 0.002], c.skd);   // round chin + dimple
   for (const s of [1, -1]) {
     box([s * 0.095, hy + 0.02, 0.243], [0.056, 0.062, 0.008], WHITE);
     box([s * 0.09, hy + 0.01, 0.25], [0.036, 0.044, 0.007], c.eye || [0.36, 0.24, 0.14]);
@@ -13257,7 +13259,7 @@ function drawMe(V, I, riding, dt) {
     NINJA.slash = mouseHeld && NINJA.a > 0.8 ? NINJA.slash + dt * 9 : 0;
     aim = { a: NINJA.a, slash: NINJA.slash };
   }
-  RND.myLook = true; RND.myPitch = Math.max(-0.55, Math.min(0.55, pitch)) * 0.8;
+  RND.myLook = true; RND.myPitch = Math.max(-0.26, Math.min(0.26, pitch * 0.45));
   drawLook(MY_LOOK, V, I, o, yaw, sw, riding, aim, performance.now() / 1000);
 }
 function drawGeo(geo, V, I, mode) {
