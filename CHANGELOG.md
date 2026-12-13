@@ -44,3 +44,12 @@ Shared classroom starter: fixed-size world, first-person controls, block buildin
   - **Royal knight glow-up**: shinier armor with gold rivets and trim, a 5-piece royal cape that flows back when you run, a ruby sword, a bigger plume, and **U** for a sword spin + salute.
   - **Heads + chins**: heads nod from the neck and tilt about half as far, so faces don't sink into collars looking down or show a giant chin looking up. The Chef, Baseball star and Classic kid got a round chin with a dimple.
   - **Upgraded mobs**: piglins, hoglins, blazes, ghasts and the Ender Dragon are much more detailed.
+
+## Character glow-up: realistic style option, blocky crew 2.0, ninja + knight upgrades, Classic kid POWER UP
+
+- `lobby/index.html`:
+  - **Character style**: blocky is the default again. A realistic human style (beefier bodies, connected neck/shoulders/hips, real noses, faces that blink, talk and react) can be switched on in the Nugget shop.
+  - **Blocky crew 2.0**: softer shading, very slightly rounded edges, faces that blink, squint when hurt, grin when happy and move their mouths when talking. Legs swing from the hip and bend at the knee when walking.
+  - **Shadow ninja**: armored navy gi, chest plate, shoulder guard, forearm guards, a flowing scarf, two crossed katanas on the back, eyes that glow red when the blade is out. **Y** throws a shuriken that sticks in blocks and lodges in mobs (no damage).
+  - **Royal knight**: gold + silver armor, horned helmet, huge spiky shoulder armor, glowing visor eyes, a glowing cape emblem and a flaming sword.
+  - **Classic kid POWER UP** (just for looks): **Y** starts with two cute little hops... then lightning and energy get sucked in, spiky glowing hair, an anime energy aura, speed lines and a building 大量殺人 shout, a pillar of fire, a giant shockwave and a burning patch left behind. **U** switches the power color (fire, gold, blue, red + black).
