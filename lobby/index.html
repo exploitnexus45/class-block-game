@@ -4360,7 +4360,7 @@ const AD_NUG = `<svg class="nug" viewBox="0 0 160 120" aria-label="Nugget the co
   <path d="M106 64 Q128 76 150 62" stroke="#d9343f" stroke-width="5" fill="none" stroke-linecap="round"/><circle cx="128" cy="72" r="4" fill="#ffd34a"/></svg>`;
 const AD_SCRIPT = {"NUGGET'S BONE-O's": ["ANNOUNCER: Mornings are RUFF. But breakfast doesn't have to be!", "Nugget: Bark bark! (Translation: THESE ARE AMAZING!)", "Mom: Wait... is that dog food?! 🤨", "Bone-O's: Crunch like a champ! 🦴"], "PIGEON-B-GONE™": ["ANNOUNCER: Tired of getting POOPED ON? 💩", "Nugget: *sniff sniff*... smells like FREEDOM.", "Pigeon: COO?! You can't do this to me! 🐦", "Pigeon-B-Gone: Keep your head clean! 🧢"], "BAA-BAA BLAST ⚡": ["ANNOUNCER: Feeling sheepish? Get BLASTED!", "Nugget: One sip and I could herd a THOUSAND sheep!", "Sheep: BAAAA-LIEVE the hype! 🐑", "Baa-Baa Blast: Dodge EVERYTHING! ⚡"], "CREEPER-PROOF PANTS": ["ANNOUNCER: Explosions happen. Style is forever. 😎", "Nugget: I'm not saying they work. I'm saying they're COOL.", "Creeper: Ssssssss... nice pants. 💥", "Creeper-Proof Pants: Blow up in style!"], "🐦 PIGEON PANIC": ["ANNOUNCER: This holiday season... the sky is FALLING.", "Nugget: I'm not scared. You're scared. 😰", "Giant Pigeon: COO COO... incoming! 💩", "Pigeon Panic: Stay squeaky clean! 🏆"], "🔥 THE NETHER": ["ANNOUNCER: In a world... made of LAVA...", "Nugget: Is it hot in here or is it just the ghasts? 🔥", "Piglin: Got gold? Let's TRADE! 🐷", "The Nether: Too hot to handle! 🔥"], "🐑 SHEEP DODGEBALL": ["ANNOUNCER: The sport that's sweeping the lobby!", "Nugget: Rule #1: DUCK. Rule #2: Duck AGAIN. 🦆", "Sheep: Wheeeee! 🐑💨", "Sheep Dodgeball: Duck, dodge, BAAAA! 🐑"], "🔫 DOGGY SMP ARMORY": ["ANNOUNCER: R to swap. T to rack. Don't forget!", "Nugget: Did you rack it? DID YOU RACK IT?! 🐶", "Veteran: *ka-CHK* ...now we're ready. 🎯", "The Armory: Rack it like you mean it! 🔫"]};
 let adOn = false;
-function showAd(label, done) {
+function showAdOld(label, done) {   // the old emoji ads (kept for reference; the new canvas ads below replace them)
   if (adOn) return; adOn = true;
   const ad = ADS[Math.floor(Math.random() * ADS.length)], LEN = 30;
   let el = $('adBox');
@@ -4461,6 +4461,282 @@ function showAd(label, done) {
     const want = Math.min(5, Math.floor((LEN - left) / 5)); if (want !== scene) { scene = want; showScene(scene); }
     if (left > 0) btn.textContent = `Wait ${left}`; else { clearInterval(tick); adJingleStop(); btn.disabled = false; btn.className = 'go'; btn.textContent = 'Get reward! 🎁'; try { sfx('coin'); } catch (e) {} } }, 1000);
   btn.onclick = () => { if (left > 0) return; adJingleStop(); el.hidden = true; adOn = false; done(); };
+}
+// ================= 📺 REAL-LIFE STYLE ADS: animated 15-second commercials drawn on a canvas =================
+// Made-up products only. Each ad is a little movie: characters walk, talk, jump and react, an announcer reads the lines,
+// and it ends on a product card. Half use cartoon people + dogs, half use the blocky crew + Nugget.
+const AD2 = (() => {
+  const W = 640, H = 360, OUT = '#1b1b1f';
+  let g = null;
+  const PI = Math.PI, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), ease = (k) => k < 0 ? 0 : k > 1 ? 1 : k * k * (3 - 2 * k);
+  const lerp = (a, b, k) => a + (b - a) * k, seg = (T, a, b) => clamp((T - a) / (b - a), 0, 1);
+  // ---------- drawing basics ----------
+  const rr = (x, y, w, h, r) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); };
+  const fo = (fill, lw = 3) => { g.fillStyle = fill; g.fill(); if (lw) { g.lineWidth = lw; g.strokeStyle = OUT; g.stroke(); } };
+  const ell = (x, y, rx, ry, fill, lw = 3, rot = 0) => { g.beginPath(); g.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), rot, 0, PI * 2); fo(fill, lw); };
+  const limb = (x, y, len, ang, w, col) => { g.save(); g.translate(x, y); g.rotate(ang); rr(-w / 2, -w / 2, w, len + w, w / 2); fo(col, 2.5); g.restore(); return [x - Math.sin(ang) * len, y + Math.cos(ang) * len]; };
+  const shade = (c, k) => { const n = parseInt(c.slice(1), 16), f = (v) => clamp(Math.round(v * k), 0, 255); return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`; };
+  const bx = (x, y, w, h, c, lw = 2.5) => { g.fillStyle = c; g.fillRect(x, y, w, h); g.fillStyle = shade(c, 1.18); g.fillRect(x, y, w, Math.min(5, h * 0.18)); g.fillStyle = shade(c, 0.78); g.fillRect(x, y + h - Math.min(5, h * 0.18), w, Math.min(5, h * 0.18)); if (lw) { g.lineWidth = lw; g.strokeStyle = OUT; g.strokeRect(x, y, w, h); } };
+  const txt = (s, x, y, size, col, rot = 0, out = 6, font = 'Impact, "Arial Black", sans-serif') => { g.save(); g.translate(x, y); g.rotate(rot); g.font = `900 ${size}px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; if (out) { g.lineWidth = out; g.strokeStyle = OUT; g.strokeText(s, 0, 0); } g.fillStyle = col; g.fillText(s, 0, 0); g.restore(); };
+  const star = (x, y, r, col, rot = 0) => { g.save(); g.translate(x, y); g.rotate(rot); g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * PI / 4, rad = i % 2 ? r * 0.35 : r; g.lineTo(Math.cos(a) * rad, Math.sin(a) * rad); } g.closePath(); g.fillStyle = col; g.fill(); g.restore(); };
+  const sparkles = (T, cx, cy, n, R, col = '#fff6b0') => { for (let i = 0; i < n; i++) { const a = i * 2.4 + T * 0.7, k = (Math.sin(T * 5 + i * 1.7) + 1) / 2; star(cx + Math.cos(a) * R * (0.5 + (i % 3) * 0.25), cy + Math.sin(a) * R * 0.6 * (0.5 + (i % 3) * 0.25), 4 + k * 8, col, T + i); } };
+  const heart = (x, y, s, col = '#ff4d7a') => { g.save(); g.translate(x, y); g.scale(s, s); g.beginPath(); g.moveTo(0, 6); g.bezierCurveTo(-14, -6, -8, -16, 0, -8); g.bezierCurveTo(8, -16, 14, -6, 0, 6); fo(col, 1.5); g.restore(); };
+  const speed = (T, n, col = 'rgba(255,255,255,.7)') => { g.save(); g.strokeStyle = col; g.lineWidth = 3; for (let i = 0; i < n; i++) { const y = (i * 53 + T * 900) % H, x = (i * 97 + T * 1600) % (W + 200) - 100; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 70, y); g.stroke(); } g.restore(); };
+  // ---------- sets ----------
+  const sky = (a, b) => { const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, a); gr.addColorStop(1, b); g.fillStyle = gr; g.fillRect(-W, -H, W * 3, H * 3); };
+  const ground = (y, c) => { g.fillStyle = c; g.fillRect(-W, y, W * 3, H * 2); g.fillStyle = shade(c, 0.85); g.fillRect(-W, y, W * 3, 6); };
+  const park = (T) => { sky('#7cc8ff', '#d8f0ff'); for (let i = 0; i < 4; i++) { const x = ((i * 190 + T * 8) % (W + 200)) - 100; ell(x, 60 + (i % 2) * 25, 46, 18, '#fff', 0); ell(x + 30, 52 + (i % 2) * 25, 32, 16, '#fff', 0); }
+    for (const tx of [-180, 60, 520, 760]) { rr(tx - 8, 170, 16, 90, 4); fo('#7a4a2a', 2.5); ell(tx, 160, 52, 44, '#3fa34d'); ell(tx - 22, 178, 30, 24, '#4bb65a', 2); } ground(262, '#5cc461'); };
+  const kitchen = () => { sky('#ffe9c7', '#ffd9a0'); g.fillStyle = 'rgba(255,255,255,.35)'; for (let x = -W; x < W * 2; x += 46) g.fillRect(x, 0, 2, 250);
+    rr(430, 40, 150, 100, 6); fo('#9fe0ff'); g.fillStyle = '#fff'; g.fillRect(503, 40, 4, 100); g.fillRect(430, 88, 150, 4); ground(262, '#c98b52'); rr(-W, 236, W * 3, 28, 0); fo('#e8e3dc', 2.5); };
+  const studio = (a, b) => { const gr = g.createRadialGradient(W / 2, H / 2, 20, W / 2, H / 2, 420); gr.addColorStop(0, a); gr.addColorStop(1, b); g.fillStyle = gr; g.fillRect(-W, -H, W * 3, H * 3); };
+  const classroom = () => { sky('#f3e6c8', '#e9d6ad'); rr(130, 40, 380, 150, 6); fo('#2f5d46', 5); g.font = '24px "Comic Sans MS", cursive'; g.fillStyle = 'rgba(255,255,255,.85)'; g.fillText('2 + 2 = ?', 170, 90); g.fillText('HOMEWORK DUE!!!', 230, 140); ground(262, '#b88a5a'); };
+  // ---------- cartoon person ----------
+  // o: skin, shirt, pants, hair, style ('short'|'pony'|'grandma'|'spiky'), walk (phase), aL/aR (arm angles), mouth ('talk'|'smile'|'o'|'yuck'|'grin'), eyes ('star'|'shut'), jump, dir, glasses
+  function person(x, y, s, o, T) {
+    g.save(); g.translate(x, y - (o.jump || 0)); g.scale(s * (o.dir || 1), s);
+    const wp = o.walk != null ? Math.sin(o.walk) : 0, bob = o.walk != null ? Math.abs(Math.cos(o.walk)) * 3 : Math.sin(T * 2) * 1.5;
+    g.translate(0, -bob);
+    for (const [px, a] of [[-11, wp * 0.55], [11, -wp * 0.55]]) { const e = limb(px, -64, 48, a, 17, o.pants); ell(e[0] + 6, e[1] + 6, 13, 7, '#333'); }
+    rr(-28, -124, 56, 66, 20); fo(o.shirt);
+    const aL = o.aL != null ? o.aL : -wp * 0.6 + 0.12, aR = o.aR != null ? o.aR : wp * 0.6 - 0.12;
+    const hL = limb(-25, -114, 44, aL, 15, o.shirt), hR = limb(25, -114, 44, aR, 15, o.shirt);
+    ell(hL[0], hL[1], 9, 9, o.skin, 2.5); ell(hR[0], hR[1], 9, 9, o.skin, 2.5); o.hand = [hR[0], hR[1]];
+    const hy = -158;
+    if (o.style === 'pony') { ell(-36, hy - 6 + Math.sin(T * 6) * 2, 12, 22, o.hair, 3, 0.5); }
+    if (o.style === 'grandma') ell(0, hy - 38, 16, 14, o.hair);
+    ell(0, hy, 36, 38, o.skin);
+    g.save(); g.beginPath(); g.ellipse(0, hy, 36, 38, 0, 0, PI * 2); g.clip();
+    if (o.style === 'spiky') { g.fillStyle = o.hair; g.beginPath(); g.moveTo(-40, hy - 6); for (let i = 0; i <= 6; i++) g.lineTo(-40 + i * 13.3, hy - (i % 2 ? 48 : 28)); g.lineTo(40, hy - 6); g.fill(); }
+    else { g.fillStyle = o.hair; g.fillRect(-40, hy - 44, 80, o.style === 'grandma' ? 26 : 22); }
+    g.restore(); g.lineWidth = 3; g.strokeStyle = OUT; g.beginPath(); g.ellipse(0, hy, 36, 38, 0, 0, PI * 2); g.stroke();
+    // face
+    const blink = o.eyes === 'shut' || (T * 0.7 + (o.seed || 0)) % 3.1 < 0.12;
+    for (const ex of [-13, 13]) {
+      if (o.eyes === 'star') star(ex + 4, hy - 4, 9, '#ffd400', T * 3);
+      else if (blink) { g.lineWidth = 3; g.beginPath(); g.moveTo(ex - 6 + 4, hy - 4); g.lineTo(ex + 6 + 4, hy - 4); g.stroke(); }
+      else { ell(ex + 4, hy - 5, 6.5, 8, '#fff', 2); ell(ex + 6, hy - 4, 3.5, 4.5, '#222', 0); ell(ex + 7, hy - 6, 1.3, 1.3, '#fff', 0); }
+    }
+    if (o.glasses) { g.lineWidth = 2.5; g.strokeStyle = OUT; g.beginPath(); g.arc(-9, hy - 4, 10, 0, PI * 2); g.moveTo(27, hy - 4); g.arc(17, hy - 4, 10, 0, PI * 2); g.moveTo(1, hy - 4); g.lineTo(7, hy - 4); g.stroke(); }
+    ell(-14, hy + 10, 6, 3.5, 'rgba(255,120,120,.45)', 0); ell(24, hy + 10, 6, 3.5, 'rgba(255,120,120,.45)', 0);
+    const m = o.mouth || 'smile', my = hy + 18;
+    if (m === 'talk') { const op = (Math.sin(T * 22) + 1) / 2; ell(6, my, 9, 3 + op * 7, '#7a1f2a', 2.5); }
+    else if (m === 'o') ell(6, my + 2, 7, 10, '#7a1f2a', 2.5);
+    else if (m === 'yuck') { g.lineWidth = 3; g.beginPath(); g.moveTo(-6, my + 4); for (let i = 0; i <= 6; i++) g.lineTo(-6 + i * 4, my + (i % 2 ? -2 : 4)); g.stroke(); ell(4, my + 10, 5, 6, '#7ad04a', 2); }
+    else if (m === 'grin') { g.beginPath(); g.arc(6, my - 4, 14, 0.15 * PI, 0.85 * PI); g.closePath(); fo('#fff', 2.5); }
+    else { g.lineWidth = 3; g.beginPath(); g.arc(6, my - 6, 10, 0.2 * PI, 0.8 * PI); g.stroke(); }
+    if (o.style === 'grandma') { ell(-30, hy + 2, 6, 6, '#ffd400', 2); }
+    g.restore();
+  }
+  // ---------- cartoon dog ----------
+  function dog(x, y, s, o, T) {
+    g.save(); g.translate(x, y - (o.jump || 0)); g.scale(s * (o.dir || 1), s); g.rotate(o.spin || 0);
+    const c = o.col || '#d9a05b', c2 = o.col2 || '#f3d1a0';
+    const run = o.run != null, sit = o.sit;
+    const tw = Math.sin(T * 20) * 0.5;
+    limb(-44, -48, 26, 2.1 + tw, 10, c);
+    const legs = [[-28, 0], [-16, PI], [20, PI], [32, 0]];
+    for (const [lx, ph] of legs) { const a = run ? Math.sin(o.run + ph) * 0.7 : 0; if (sit && lx < 0) continue; limb(lx, -36, sit && lx < 0 ? 10 : 26, a, 11, c); }
+    if (sit) { ell(-28, -22, 22, 18, c); }
+    ell(0, -44 - (sit ? 6 : 0), 46, 22, c, 3, sit ? -0.35 : 0); ell(6, -38, 26, 12, c2, 0);
+    const hx = 44, hy = -70 - (sit ? 12 : 0);
+    ell(hx, hy, 22, 20, c); ell(hx + 18, hy + 6, 13, 10, c2); ell(hx + 29, hy + 2, 5, 4, '#222', 2);
+    ell(hx - 10, hy - 6 + (o.perk ? -14 : 0), 9, 17, shade(c.length === 7 ? c : '#d9a05b', 0.7), 2.5, o.perk ? -0.2 : 0.5);
+    if ((T * 0.6) % 2.7 < 0.1) { g.lineWidth = 3; g.beginPath(); g.moveTo(hx + 2, hy - 4); g.lineTo(hx + 12, hy - 4); g.stroke(); } else { ell(hx + 7, hy - 4, 4.5, 5.5, '#fff', 2); ell(hx + 8.5, hy - 3.5, 2.5, 3, '#222', 0); }
+    if (o.tongue) ell(hx + 22, hy + 18 + Math.sin(T * 12) * 2, 5, 8, '#ff6b8a', 2);
+    if (o.ball) ell(hx + 30, hy + 12, 10, 10, o.ball, 2.5);
+    g.restore();
+  }
+  // ---------- blocky crew (the game's look) ----------
+  const KID = { skin: '#e8b48a', shirt: '#2e8b4a', pants: '#3a5ea8', cap: '#c8302c', shoe: '#2a2a2a' };
+  const CHEF = { skin: '#e8b48a', shirt: '#f4f4f0', pants: '#444a55', hat: '#ffffff', shoe: '#222' };
+  function blocky(x, y, s, o, T) {
+    const C = o.c || KID; g.save(); g.translate(x, y - (o.jump || 0)); g.scale(s * (o.dir || 1), s);
+    const wp = o.walk != null ? Math.sin(o.walk) : 0;
+    for (const [px, a] of [[-11, wp * 0.5], [11, -wp * 0.5]]) { g.save(); g.translate(px, -62); g.rotate(a); bx(-10, 0, 20, 54, C.pants); bx(-11, 50, 22, 10, C.shoe); g.restore(); }
+    bx(-24, -124, 48, 64, C.shirt);
+    if (o.chef) { for (let i = 0; i < 3; i++) bx(-3, -116 + i * 16, 6, 6, '#bbb', 1.5); }
+    else { bx(-20, -88, 40, 6, shade(C.shirt, 0.8), 0); }
+    const aL = o.aL != null ? o.aL : -wp * 0.6, aR = o.aR != null ? o.aR : wp * 0.6;
+    for (const [px, a] of [[-31, aL], [31, aR]]) { g.save(); g.translate(px, -118); g.rotate(a); bx(-7, 0, 14, 48, C.shirt); bx(-7, 44, 14, 12, C.skin); g.restore(); }
+    o.hand = [31 - Math.sin(aR) * 52, -118 + Math.cos(aR) * 52];
+    bx(-24, -172, 48, 48, C.skin);
+    const blink = (T * 0.7 + (o.seed || 0)) % 3.1 < 0.12 || o.eyes === 'shut';
+    for (const ex of [-10, 10]) { if (o.eyes === 'star') star(ex + 2, -152, 8, '#ffd400', T * 3); else if (blink) { g.fillStyle = OUT; g.fillRect(ex - 3, -151, 10, 3); } else { g.fillStyle = '#fff'; g.fillRect(ex - 3, -158, 10, 10); g.fillStyle = '#2a3a8a'; g.fillRect(ex + 2, -156, 5, 7); } }
+    const m = o.mouth || 'smile';
+    g.fillStyle = '#7a1f2a';
+    if (m === 'talk') { const op = (Math.sin(T * 22) + 1) / 2; g.fillRect(-4, -140, 14, 3 + op * 7); }
+    else if (m === 'o') g.fillRect(-1, -142, 10, 10);
+    else if (m === 'sad') { g.fillRect(-6, -136, 18, 3); g.fillRect(-8, -134, 4, 4); g.fillRect(10, -134, 4, 4); }
+    else { g.fillRect(-6, -140, 18, 4); g.fillRect(-8, -143, 4, 4); g.fillRect(10, -143, 4, 4); }
+    if (o.chef) { bx(-20, -200, 40, 30, C.hat); ell(0, -204, 26, 14, '#fff', 2.5); bx(-8, -138, 22, 5, '#5a3a20', 0); }   // tall hat + mustache
+    else { bx(-26, -180, 52, 16, C.cap); bx(4, -168, 34, 6, C.cap); }
+    g.restore();
+  }
+  function nugget(x, y, s, o, T) {   // blocky Nugget
+    g.save(); g.translate(x, y - (o.jump || 0)); g.scale(s * (o.dir || 1), s); g.rotate(o.spin || 0);
+    const c = '#e0a23f', c2 = '#f6d39a', run = o.run != null;
+    g.save(); g.translate(-38, -50); g.rotate(-0.9 + Math.sin(T * 20) * 0.4); bx(-4, -26, 8, 26, c); g.restore();
+    for (const [lx, ph] of [[-26, 0], [-12, PI], [16, PI], [28, 0]]) { g.save(); g.translate(lx, -36); g.rotate(run ? Math.sin(o.run + ph) * 0.7 : 0); bx(-5, 0, 10, 34, c); g.restore(); }
+    bx(-36, -58, 76, 26, c); bx(-30, -40, 60, 8, c2, 0);
+    bx(26, -88, 34, 32, c); bx(52, -76, 18, 16, c2); g.fillStyle = OUT; g.fillRect(64, -78, 7, 6);
+    bx(24, -86 + (o.perk ? -10 : 0), 10, 24, shade(c, 0.72));
+    if ((T * 0.6) % 2.7 < 0.1) { g.fillStyle = OUT; g.fillRect(40, -76, 9, 3); } else { g.fillStyle = '#fff'; g.fillRect(40, -80, 9, 9); g.fillStyle = OUT; g.fillRect(44, -79, 5, 7); }
+    if (o.tongue) bx(58, -60 + Math.sin(T * 12) * 2, 8, 12, '#ff6b8a', 1.5);
+    if (o.bone) { bx(58, -66, 34, 8, '#fff4dc', 2); bx(54, -70, 8, 16, '#fff4dc', 2); bx(88, -70, 8, 16, '#fff4dc', 2); }
+    g.restore();
+  }
+  // ---------- products ----------
+  const P = {
+    bones: (x, y, s, T) => { g.save(); g.translate(x, y); g.scale(s, s); g.rotate(Math.sin(T * 2) * 0.05); rr(-38, -56, 76, 104, 6); fo('#ffcf4a'); rr(-30, -20, 60, 36, 4); fo('#fff'); txt('CRUNCHY', 0, -36, 13, '#c8302c', 0, 3); txt('BONES', 0, -2, 15, '#5a2a00', 0, 0); bx(-22, 22, 30, 8, '#fff4dc', 2); g.restore(); },
+    ball: (x, y, s, T) => { g.save(); g.translate(x, y); g.scale(s, s); g.rotate(T * 2); ell(0, 0, 22, 22, '#ff4d4d'); g.lineWidth = 4; g.strokeStyle = '#fff'; g.beginPath(); g.arc(0, 0, 15, -0.6, 0.9); g.stroke(); g.beginPath(); g.arc(0, 0, 15, 2.5, 4.0); g.stroke(); g.restore(); },
+    cola: (x, y, s, T) => { g.save(); g.translate(x, y); g.scale(s, s); rr(-24, -50, 48, 100, 10); fo('#c81e3a'); ell(0, -50, 24, 7, '#ccc', 2.5); rr(-24, -14, 48, 30, 0); fo('#fff', 0); txt('BARK', 0, -2, 18, '#c81e3a', 0, 0); txt('COLA', 0, 32, 13, '#fff', 0, 3); g.restore(); },
+    pupcorn: (x, y, s, T) => { g.save(); g.translate(x, y); g.scale(s, s); g.beginPath(); g.moveTo(-34, -30); g.lineTo(34, -30); g.lineTo(24, 46); g.lineTo(-24, 46); g.closePath(); fo('#fff'); for (let i = -2; i <= 2; i++) { g.fillStyle = '#e3342f'; g.fillRect(i * 14 - 4, -28, 8, 72); } for (let i = 0; i < 9; i++) ell(-28 + i * 7, -34 - (i % 3) * 6, 9, 8, '#fff6cf', 2); txt('PUPCORN', 0, 10, 13, '#ffd400', 0, 4); g.restore(); },
+    soup: (x, y, s, T) => { g.save(); g.translate(x, y); g.scale(s, s); rr(-46, -20, 92, 58, 12); fo('#7a8a99'); ell(0, -20, 46, 10, '#8a6a3a', 3); for (let i = 0; i < 3; i++) { g.save(); g.translate(-22 + i * 22, -26); g.rotate(Math.sin(T * 3 + i) * 0.3); bx(-6, -18, 12, 18, ['#ff6b8a', '#6bb5ff', '#ffd400'][i], 2); g.restore(); }
+      g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 3; for (let i = 0; i < 3; i++) { g.beginPath(); const sx = -18 + i * 18; g.moveTo(sx, -34); g.bezierCurveTo(sx - 8, -46 - ((T * 30) % 10), sx + 8, -56, sx, -66); g.stroke(); } g.restore(); },
+    eraser: (x, y, s, T) => { g.save(); g.translate(x, y); g.scale(s, s); g.rotate(-0.2); rr(-46, -16, 92, 32, 6); fo('#ff8fb8'); rr(-46, -16, 30, 32, 6); fo('#5aa0ff'); txt('∞', 14, 0, 22, '#fff', 0, 4); g.restore(); },
+  };
+  // ---------- the ads ----------
+  // each: name, style, prod (product drawer), bg for end card, slogan, small print, lines [[time, who, text]], scene(T)
+  const ADS = [
+    { name: "NUGGET'S CRUNCHY BONES", prod: 'bones', card: ['#ffe680', '#ff9d2e'], slogan: 'So crunchy, your neighbors will hear it!', fine: 'Not a real product. Nugget approved anyway.',
+      lines: [[0.3, 'ann', 'Is your dog bored of boring bones?'], [3.8, 'kid', 'Nugget! Look what I got!'], [6.2, 'dog', 'Woof woof!'], [8.8, 'ann', "Nugget's Crunchy Bones! Ten times crunchier!"]],
+      scene(T) { kitchen();
+        if (T < 3.5) { const k = ease(T / 2.6); blocky(lerp(-60, 230, k), 262, 1, { walk: k < 1 ? T * 9 : null, aR: -0.6, mouth: 'smile' }, T); P.bones(lerp(-60, 230, k) + 44, 180, 0.6, T); nugget(470, 262, 1, { dir: -1, perk: T > 2 }, T); }
+        else if (T < 7) { const z = 1.6; g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-260, -170);
+          blocky(230, 262, 1, { aR: -1.4 + Math.sin(T * 30) * 0.25, mouth: 'talk' }, T); P.bones(282 + Math.sin(T * 30) * 4, 150, 0.6, T); g.restore();
+          g.save(); g.strokeStyle = '#fff'; g.lineWidth = 4; for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(470, 120, 30 + i * 16 + (T * 40) % 16, -0.6, 0.6); g.stroke(); } g.restore(); txt('SHAKE SHAKE!', 470, 210, 26, '#ffd400', -0.1); }
+        else if (T < 11) { const k = seg(T, 7.2, 8.6), bxp = lerp(260, 430, k), byp = 150 - Math.sin(k * PI) * 110;
+          blocky(220, 262, 1, { aR: k < 1 ? lerp(-2.4, -0.4, ease(k * 3)) : -0.3, mouth: T > 8.6 ? 'smile' : 'talk', eyes: T > 9 ? 'star' : null }, T);
+          const jump = Math.max(0, Math.sin(seg(T, 8.0, 9.2) * PI)) * 120, spin = T > 9.2 ? (T - 9.2) * 9 : 0;
+          if (k < 1) { bx(bxp - 16, byp - 4, 32, 8, '#fff4dc', 2); }
+          nugget(450, 262, 1.1, { dir: -1, jump, bone: T > 8.6, spin: spin % (2 * PI) < 0.1 ? 0 : 0, tongue: T > 9.4 }, T);
+          if (T > 8.6 && T < 10) { txt('CRUNCH!', 430, 90, 44 + Math.sin(T * 30) * 3, '#ff7a1a', -0.12); sparkles(T, 450, 150, 8, 90); }
+          if (T > 9.6) for (let i = 0; i < 4; i++) heart(400 + i * 30, 140 - ((T * 60 + i * 20) % 80), 1.3); }
+        else endCard(this, T - 11); } },
+    { name: 'SQUEAKY BALL 3000', prod: 'ball', card: ['#9ff0ff', '#3a7bff'], slogan: '3000 squeaks per second. Your ears will never recover!', fine: 'Not a real product. Squeak responsibly.',
+      lines: [[0.4, 'girl', 'Ready, Biscuit?'], [1.8, 'fx', 'SQUEAK!'], [3.9, 'ann', 'The Squeaky Ball 3000 squeaks three thousand times a second!'], [8.4, 'girl', 'Again! Again!']],
+      scene(T) { park(T);
+        if (T < 3.5) { const sq = T > 1.7 && T < 2.4; person(220, 262, 1, { skin: '#f2c49b', shirt: '#ff6fa8', pants: '#5a4ad0', hair: '#7a3a1a', style: 'pony', aR: -2.2, mouth: sq ? 'grin' : 'talk', seed: 1 }, T);
+          P.ball(272, 130, sq ? 1.2 : 1, sq ? 0 : T * 0.2); if (sq) txt('SQUEAK!', 330, 90, 38, '#fff', 0.1); dog(440, 262, 1, { sit: true, dir: -1, tongue: true, perk: sq }, T); }
+        else if (T < 8) { const k = seg(T, 3.5, 8), camx = k * 420; g.save(); g.translate(-camx, 0); park(T);
+          person(220, 262, 1, { skin: '#f2c49b', shirt: '#ff6fa8', pants: '#5a4ad0', hair: '#7a3a1a', style: 'pony', aR: T < 4 ? -2.6 : -0.3, mouth: 'o', seed: 1 }, T);
+          const bk = seg(T, 3.6, 7.4); P.ball(lerp(272, 860, bk), 140 - Math.sin(bk * PI) * 100 + (bk > 0.95 ? 110 : 0), 1, T);
+          dog(lerp(440, 820, ease(seg(T, 3.8, 7.6))), 262, 1, { run: T * 16, tongue: true }, T); g.restore(); speed(T, 10); }
+        else if (T < 11) { const k = ease(seg(T, 8, 9.4)), jump = T > 9.4 ? Math.abs(Math.sin((T - 9.4) * 7)) * 40 : 0;
+          person(220, 262, 1, { skin: '#f2c49b', shirt: '#ff6fa8', pants: '#5a4ad0', hair: '#7a3a1a', style: 'pony', aL: -2.6, aR: -2.6, mouth: 'grin', jump, seed: 1 }, T);
+          dog(lerp(640, 360, k), 262, 1, { run: k < 1 ? T * 16 : null, dir: -1, ball: T < 9.4 ? '#ff4d4d' : null, jump: jump * 0.8 }, T); if (T >= 9.4) P.ball(300, 252, 0.8, 0);
+          if (T > 9.4) for (let i = 0; i < 5; i++) star(150 + i * 70, 80 + Math.sin(T * 4 + i) * 20, 10, '#fff6b0', T * 2 + i); }
+        else endCard(this, T - 11); } },
+    { name: 'BARK COLA', prod: 'cola', card: ['#ff6b6b', '#7a0a1a'], slogan: 'Fizzier than a dog that just saw a squirrel!', fine: 'Not a real product. Do not shake. Ever.',
+      lines: [[0.5, 'guy', 'Thirsty?'], [2.2, 'guy', 'Time for a Bark Cola!'], [4.2, 'fx', 'FSSSSSHHH!'], [7.6, 'ann', 'New Bark Cola. Now for dogs too!'], [9.6, 'dog', 'BARK!']],
+      scene(T) { studio('#fff3b0', '#ff9a3c');
+        if (T < 3.8) { person(280, 290, 1.1, { skin: '#c98a5a', shirt: '#3a7bff', pants: '#333', hair: '#222', style: 'spiky', aR: -1.2, mouth: 'talk', seed: 2 }, T); P.cola(332, 150, 0.7, T); dog(470, 290, 0.9, { sit: true, dir: -1, tongue: true }, T); }
+        else if (T < 7.2) { const k = seg(T, 3.8, 7.2), up = ease(seg(T, 4.2, 5.6)) * 150 - ease(seg(T, 5.8, 7)) * 150;
+          for (let i = 0; i < 40; i++) { const a = -PI / 2 + Math.sin(i * 7.7) * 0.35, v = ((T * 3 + i * 0.137) % 1) * 300; ell(332 + Math.cos(a) * v * 0.4, 150 - up - Math.abs(Math.sin(a)) * v * 0.2 + 40, 6, 6, i % 2 ? '#7a2a10' : '#ffe2b0', 1.5); }
+          person(280, 290 - up, 1.1, { skin: '#c98a5a', shirt: '#3a7bff', pants: '#333', hair: '#222', style: 'spiky', aR: -2.6, aL: -2.2, mouth: 'o', seed: 2 }, T); P.cola(332, 140 - up, 0.7, T);
+          dog(470, 290, 0.9, { sit: true, dir: -1, perk: true }, T); txt('FSSSHHH!', 160, 80, 40, '#fff', -0.15); }
+        else if (T < 11) { const z = 1.5; g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-400, -210);
+          ell(400, 290, 50, 12, '#c81e3a'); ell(400, 284, 40, 7, '#5a0a10', 2); dog(330, 290, 1, { dir: 1, tongue: T < 9.5, perk: T > 9.5, jump: T > 9.5 && T < 10 ? 20 : 0 }, T); g.restore();
+          if (T > 9.5) { txt('BARK!!', 470, 110, 54, '#ffd400', 0.12); for (let i = 0; i < 8; i++) { const a = i * PI / 4 + T; ell(330 + Math.cos(a) * 120, 170 + Math.sin(a) * 60, 5, 5, '#ffe2b0', 1.5); } } }
+        else endCard(this, T - 11); } },
+    { name: 'PUPCORN', prod: 'pupcorn', card: ['#fff3a8', '#ff5a3c'], slogan: 'The snack that POPS back!', fine: 'Not a real product. Popping may continue forever.',
+      lines: [[0.4, 'chef', 'Bonjour! Let us make Pupcorn!'], [4.2, 'fx', 'POP POP POP!'], [5.6, 'dog', 'Woof!'], [8.4, 'ann', 'Pupcorn! Butter flavored. Nugget approved.']],
+      scene(T) { kitchen();
+        const pot = (lid) => { rr(330, 200, 110, 40, 8); fo('#8a8f99'); rr(320, 196, 130, 10, 4); fo('#6a6f79'); if (lid) { rr(326, 180 - lid, 118, 14, 6); fo('#9aa0aa'); ell(385, 176 - lid, 9, 6, '#333', 2); } };
+        if (T < 4) { blocky(250, 262, 1, { c: CHEF, chef: true, aR: -1.2 + Math.sin(T * 8) * 0.5, mouth: 'talk' }, T); pot(Math.max(0, Math.sin(T * 14)) * (T > 3 ? 8 : 2)); }
+        else if (T < 8) { const k = seg(T, 4, 8); blocky(250, 262, 1, { c: CHEF, chef: true, aL: -2.6, aR: -2.6, mouth: 'o' }, T); pot(60 + k * 200);
+          for (let i = 0; i < 60; i++) { const a = -PI / 2 + Math.sin(i * 12.9) * 1.1, v = ((T - 4) * 260 + i * 9) % 420; ell(385 + Math.cos(a) * v, 190 + Math.sin(a) * v + v * v * 0.0018, 8, 7, '#fff6cf', 2); }
+          nugget(lerp(700, 520, ease(seg(T, 5, 6.5))), 262, 1, { dir: -1, run: T < 6.5 ? T * 16 : null, jump: T > 6.5 ? Math.abs(Math.sin(T * 6)) * 70 : 0, tongue: true }, T); txt('POP! POP!', 470, 70, 40, '#ffd400', 0.1); }
+        else if (T < 11) { for (let i = 0; i < 30; i++) ell(440 + (i % 10) * 14 - 60, 258 - Math.floor(i / 10) * 12, 9, 8, '#fff6cf', 2);
+          blocky(230, 262, 1, { c: CHEF, chef: true, aR: -0.3, mouth: 'smile', jump: Math.abs(Math.sin(T * 5)) * 8 }, T); nugget(450, 228, 1, { dir: -1, tongue: true }, T); for (let i = 0; i < 3; i++) heart(470 + i * 24, 120 - ((T * 50 + i * 25) % 60), 1.2); }
+        else endCard(this, T - 11); } },
+    { name: "GRANDMA'S SOCK SOUP", prod: 'soup', card: ['#d8ffb0', '#4a9a3a'], slogan: 'Now with 50% less toe!', fine: 'Not a real product. Please do not eat socks.',
+      lines: [[0.4, 'gma', "Time for Grandma's famous Sock Soup!"], [4.2, 'kid', 'Ewww! Socks?!'], [7.8, 'kid', "...It's AMAZING!"], [9.2, 'ann', "Grandma's Sock Soup. Warm, cozy, a little bit stinky."]],
+      scene(T) { kitchen();
+        if (T < 4) { person(250, 262, 1, { skin: '#f0c8a8', shirt: '#9a5ad0', pants: '#5a3a7a', hair: '#ddd', style: 'grandma', glasses: true, aR: -1.0 + Math.sin(T * 6) * 0.5, mouth: 'talk', seed: 3 }, T); P.soup(400, 220, 1.1, T); }
+        else if (T < 7.5) { const z = 1.8; g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-320, -150);
+          person(320, 262, 1, { skin: '#f2c49b', shirt: '#ffb02e', pants: '#3a5ea8', hair: '#3a2a1a', style: 'short', mouth: 'yuck', aL: -0.8, aR: 0.8, seed: 4 }, T); g.restore(); txt('EWWW!', 470, 80, 50, '#7ad04a', 0.12); }
+        else if (T < 11) { const jump = T > 8 ? Math.abs(Math.sin((T - 8) * 6)) * 50 : 0;
+          person(200, 262, 1, { skin: '#f0c8a8', shirt: '#9a5ad0', pants: '#5a3a7a', hair: '#ddd', style: 'grandma', glasses: true, mouth: 'smile', eyes: T > 9 && T < 9.4 ? 'shut' : null, seed: 3 }, T);
+          person(420, 262, 1, { skin: '#f2c49b', shirt: '#ffb02e', pants: '#3a5ea8', hair: '#3a2a1a', style: 'short', mouth: 'grin', eyes: 'star', aL: -2.6, aR: -2.6, jump, seed: 4 }, T); P.soup(310, 240, 0.7, T);
+          for (let i = 0; i < 5; i++) heart(360 + i * 28, 120 - ((T * 60 + i * 20) % 70), 1.2); }
+        else endCard(this, T - 11); } },
+    { name: 'INFINITE HOMEWORK ERASER', prod: 'eraser', card: ['#ffd1e8', '#b83a8a'], slogan: 'Teachers HATE it!', fine: 'Not a real product. Do your homework.',
+      lines: [[0.4, 'ann', 'Too much homework?'], [4.2, 'kid', 'Not anymore!'], [8.2, 'tch', 'WHAT?!'], [9.2, 'ann', 'The Infinite Homework Eraser!']],
+      scene(T) { classroom();
+        const stack = (h) => { for (let i = 0; i < h; i++) { rr(330 + Math.sin(i * 3) * 4, 230 - i * 9, 80, 9, 1); fo('#fff', 1.5); } };
+        if (T < 4) { rr(300, 230, 150, 14, 2); fo('#a0703a'); stack(14); blocky(240, 262, 1, { mouth: 'sad', aR: 0.1 }, T); txt('😩', 240, 60, 40, '#fff', 0, 0, 'sans-serif'); }
+        else if (T < 8) { const left = Math.max(0, 14 - Math.floor((T - 4.5) * 5)); rr(300, 230, 150, 14, 2); fo('#a0703a'); stack(left);
+          blocky(240, 262, 1, { aR: -1.3 + Math.sin(T * 26) * 0.4, mouth: T > 6 ? 'smile' : 'talk' }, T); P.eraser(330 + Math.sin(T * 26) * 12, 140, 0.8, T);
+          for (let i = 0; i < 8; i++) { const k = ((T - 4.5) * 1.3 + i * 0.13) % 1; g.save(); g.translate(370 + k * 260, 120 - k * 140 + Math.sin(i) * 30); g.rotate(k * 6 + i); rr(-14, -10, 28, 20, 2); fo('#fff', 1.5); g.restore(); }
+          sparkles(T, 370, 150, 6, 70); }
+        else if (T < 11) { rr(300, 230, 150, 14, 2); fo('#a0703a'); blocky(230, 262, 1, { mouth: 'o', aR: -0.2, eyes: T > 9.5 ? 'shut' : null }, T);
+          const k = ease(seg(T, 7.8, 8.6)); person(lerp(720, 470, k), 262, 1.05, { skin: '#e0b090', shirt: '#2f4f8f', pants: '#333', hair: '#6a4a2a', style: 'grandma', glasses: T < 8.4, mouth: T > 8.2 ? 'o' : 'smile', walk: k < 1 ? T * 9 : null, dir: -1, seed: 5 }, T);
+          if (T > 8.2) { txt('!!!', 470, 60, 48, '#ff3a3a', 0.1); if (T > 8.4) { g.save(); g.translate(470, 120 + (T - 8.4) * 120); g.lineWidth = 2.5; g.strokeStyle = OUT; g.beginPath(); g.arc(-10, 0, 9, 0, PI * 2); g.moveTo(19, 0); g.arc(10, 0, 9, 0, PI * 2); g.stroke(); g.restore(); } }
+          if (T > 9.5) txt('♪ ~whistle~ ♪', 230, 60, 22, '#fff', -0.05, 4, 'sans-serif'); }
+        else endCard(this, T - 11); } },
+  ];
+  function endCard(ad, t) {
+    const [a, b] = ad.card; studio(a, b);
+    g.save(); g.globalAlpha = 0.25; for (let i = 0; i < 16; i++) { g.save(); g.translate(W / 2, H / 2 - 20); g.rotate(i * PI / 8 + t * 0.3); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, 0); g.lineTo(-40, -420); g.lineTo(40, -420); g.fill(); g.restore(); } g.restore();
+    const pop = ease(seg(t, 0, 0.45));
+    P[ad.prod](W / 2, 150 + Math.sin(t * 2) * 4, 1.6 * (0.6 + 0.4 * pop), t); sparkles(t, W / 2, 150, 9, 120);
+    txt(ad.name, W / 2, 262, clamp(560 / ad.name.length * 1.7, 22, 46) * pop, '#fff', -0.03);
+    if (t > 0.7) txt(ad.slogan, W / 2, 300, 18, '#fff6b0', 0, 4, '"Arial Black", sans-serif');
+    if (t > 1.2) { g.font = '11px sans-serif'; g.fillStyle = 'rgba(255,255,255,.85)'; g.textAlign = 'center'; g.fillText(ad.fine, W / 2, 340); }
+  }
+  // ---------- voice: the announcer and characters actually talk (browser speech) ----------
+  const VO = { ann: [0.75, 1.1], kid: [1.6, 1.15], girl: [1.8, 1.1], guy: [1.0, 1.05], chef: [0.9, 1.0], gma: [1.35, 0.85], tch: [1.2, 1.1], dog: [2, 1.3], fx: null };
+  function speak(who, text) {
+    try { if (typeof muted !== 'undefined' && muted) return; const v = VO[who]; if (!v || !window.speechSynthesis) return;
+      const u = new SpeechSynthesisUtterance(text.replace(/[^\w\s!?.,'’-]/g, '')); u.pitch = v[0]; u.rate = v[1]; u.volume = 0.9; speechSynthesis.speak(u); } catch (e) {}
+  }
+  function play(cv, sub, ad, onT) {
+    g = cv.getContext('2d'); const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = W * dpr; cv.height = H * dpr;
+    const t0 = performance.now(); let said = 0, raf = 0, stopped = false;
+    const frame = () => {
+      if (stopped) return;
+      const T = Math.min(15, (performance.now() - t0) / 1000);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+      try { ad.scene(T); } catch (e) { console.warn('ad scene', e); }
+      if (T < 0.25) { g.fillStyle = `rgba(0,0,0,${1 - T / 0.25})`; g.fillRect(0, 0, W, H); }
+      while (said < ad.lines.length && T >= ad.lines[said][0]) { const [, who, text] = ad.lines[said++]; sub.textContent = who === 'fx' ? text : `"${text}"`; speak(who, text); }
+      if (T > 11) sub.textContent = '';
+      onT && onT(T); raf = requestAnimationFrame(frame);
+    };
+    frame();
+    return () => { stopped = true; cancelAnimationFrame(raf); try { speechSynthesis.cancel(); } catch (e) {} };
+  }
+  return { ADS, play, W, H };
+})();
+let ad2Last = -1;
+function showAd(label, done, force) {
+  if (adOn) return; adOn = true;
+  const LEN = 15; let idx = force != null ? force : Math.floor(Math.random() * AD2.ADS.length); if (force == null && idx === ad2Last) idx = (idx + 1) % AD2.ADS.length; ad2Last = idx;
+  const ad = AD2.ADS[idx];
+  let el = $('adBox2');
+  if (!el) { el = document.createElement('div'); el.id = 'adBox2'; document.body.appendChild(el);
+    const st = document.createElement('style'); st.textContent = `#adBox2{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;background:rgba(0,0,0,.85);font-family:inherit}
+#adBox2 .ad{width:min(720px,94vw);border-radius:12px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.6);position:relative;background:#000}
+#adBox2 canvas{display:block;width:100%;aspect-ratio:16/9}
+#adBox2 .tag{position:absolute;left:10px;top:8px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:2px 8px;border-radius:5px;z-index:2}
+#adBox2 .sub{position:absolute;left:50%;transform:translateX(-50%);bottom:64px;background:rgba(0,0,0,.65);color:#fff;font-size:15px;padding:4px 12px;border-radius:5px;max-width:90%;text-align:center;z-index:2}
+#adBox2 .sub:empty{display:none}
+#adBox2 .prog{height:5px;background:#333}#adBox2 .prog i{display:block;height:100%;width:0;background:#ffd36b}
+#adBox2 .bar{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#111;color:#ddd;padding:10px 14px;font-size:14px}
+#adBox2 button{font:bold 16px inherit;padding:8px 16px;border-radius:7px;border:0;background:#555;color:#bbb;cursor:default}#adBox2 button.go{background:#ffd36b;color:#3a2a00;cursor:pointer}`;
+    document.head.appendChild(st); }
+  el.innerHTML = `<div class="ad" role="dialog" aria-label="Ad"><span class="tag">AD · ${label}</span><canvas></canvas><span class="sub"></span><div class="prog"><i></i></div><div class="bar"><span>🎁 Reward after the ad</span><button disabled>Wait ${LEN}</button></div></div>`;
+  el.hidden = false; try { releaseMouse(); } catch (e) {}
+  const btn = el.querySelector('button'), bar = el.querySelector('.prog i');
+  try { adJingle(false); } catch (e) {}
+  let ready = false;
+  const stop = AD2.play(el.querySelector('canvas'), el.querySelector('.sub'), ad, (T) => {
+    bar.style.width = (T / LEN * 100) + '%';
+    if (!ready) { if (T >= LEN) { ready = true; try { adJingleStop(); sfx('coin'); } catch (e) {} btn.disabled = false; btn.className = 'go'; btn.textContent = 'Get reward! 🎁'; } else btn.textContent = `Wait ${Math.ceil(LEN - T)}`; }
+  });
+  btn.onclick = () => { if (!ready) return; stop(); try { adJingleStop(); } catch (e) {} el.hidden = true; adOn = false; done(); };
 }
 // ---- the stories: 6 scenes x 5 seconds. cast: 'nug' (Nugget), 'prod' (the product), or a guest star
 const S6 = (a) => a.map(([cam, castL, mood, bub, sub, voice, fx]) => ({ cam, cast: castL, mood, bub, sub, voice, fx }));
@@ -14982,7 +15258,7 @@ document.body.appendChild(isleNameBox);
 if (location.hash.startsWith('#debug')) window.isleDbg = { go: isleGo, get I() { return ISLE; }, DEFS: ISLE_DEFS, LB: ISLE_LB, NET: ISLE_NET, path: islePath, respawn: isleRespawn, setYaw(y) { yaw = y; } };
 
 // test hook: only when the page is opened with #debug
-if (location.hash.startsWith('#debug')) window.cbg = { HUM, drawHuman, drawLook, RND, NINJA, CL, openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, VEH, LNET, DODGE, startDodge, dodgeStep, openSheepGames, showAd, FLUID, fluidLv, fluidStep, fluidKey, fluidPush, PIGEON, startPigeon, pigeonStep, sfx, sfxAt, mobVoice, ambStep, AMBI, get BUS() { return BUS; }, vehPlace, vehToggle, buildDog, RND, setMyLook: (l) => { MY_LOOK = l; }, syncSlots, slotAct, isleGo, get ISLE() { return ISLE; }, FISH, fishUse, fishStep, boatWater, SEA, ENDER, STRONGHOLD, shFrames, shPlan, shChestOpen, SH, END, genEnd, endPortalEnter, eyeThrow, pearlThrow, eyeInsert, portalOpen, keys, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
+if (location.hash.startsWith('#debug')) window.cbg = { HUM, drawHuman, drawLook, RND, NINJA, CL, showAd, openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, VEH, LNET, DODGE, startDodge, dodgeStep, openSheepGames, showAd, FLUID, fluidLv, fluidStep, fluidKey, fluidPush, PIGEON, startPigeon, pigeonStep, sfx, sfxAt, mobVoice, ambStep, AMBI, get BUS() { return BUS; }, vehPlace, vehToggle, buildDog, RND, setMyLook: (l) => { MY_LOOK = l; }, syncSlots, slotAct, isleGo, get ISLE() { return ISLE; }, FISH, fishUse, fishStep, boatWater, SEA, ENDER, STRONGHOLD, shFrames, shPlan, shChestOpen, SH, END, genEnd, endPortalEnter, eyeThrow, pearlThrow, eyeInsert, portalOpen, keys, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
 
 // ---------- loop ----------
 setHotbar(LOBBY_SLOTS);
