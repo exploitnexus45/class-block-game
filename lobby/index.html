@@ -307,7 +307,7 @@ h3.sec { margin: 6px 0 0; font: 700 12px/1.3 var(--display); letter-spacing: .06
 <div id="herdHud" hidden></div><div id="dodgeHud" hidden></div>
 <canvas id="cut" hidden></canvas>
 <div id="achPage" class="mpanel" hidden><div class="mbox"><button class="mx" id="achX" aria-label="Close">✕</button><h2 id="achH">🏆 Achievements</h2><p class="msub">Unlock them all for golden bones! Press <b>J</b> or <b>Esc</b> to close.</p><div id="achGrid"></div></div></div>
-<div id="dailyBox" class="mpanel" hidden><div class="mbox daily"><h2 id="dailyH">📅 Daily reward!</h2><p class="msub" id="dailyS"></p><div id="dailyDays"></div><button id="dailyGo">Claim!</button></div></div>
+<div id="dailyBox" class="mpanel" hidden><div class="mbox daily"><h2 id="dailyH">📅 Daily reward!</h2><p class="msub" id="dailyS"></p><div id="dailyDays"></div><button id="dailyGo">Claim!</button><button id="dailySkip" style="display:block;margin:10px auto 0;background:none;border:0;color:#aab;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer">No thanks (skip)</button></div></div>
 <div id="xpbar" hidden aria-label="Experience"><b id="xplv">0</b><i><span id="xpfill"></span></i></div>
 <div id="portalfx"></div>
 <div id="bossbar" hidden><b>THE BLOCK KING</b><i><span id="bossFill"></span></i></div>
@@ -4572,8 +4572,10 @@ function dailyCheck() {
     say(`<b style="color:#ffd36b">+${bones} golden bones</b> · daily reward (day ${n})`, 3000); sfx('coin'); fireworks(n >= 7 ? 5 : 2);
     if (n >= 3) ach('streak3'); if (n >= 7) ach('streak7'); lockMouse();
   };
+  $('dailySkip').onclick = () => { if (adOn) return; $('dailyBox').hidden = true; lockMouse(); };   // you never HAVE to watch the ad
   $('dailyBox').hidden = false; try { document.exitPointerLock(); } catch (e) {}
 }
+addEventListener('keydown', (e) => { if (e.code === 'Escape' && !$('dailyBox').hidden && !adOn) $('dailyBox').hidden = true; });
 
 // ================= WEATHER: rain and thunderstorms (Survival + Doggy SMP) =================
 const WX = { k: 0, want: 0, storm: false, next: 100 + Math.random() * 140, flash: 0, bolt: null, boltT: 0, nextBolt: 4, drops: [], snd: null };
