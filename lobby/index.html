@@ -14432,8 +14432,8 @@ function clOverlay(k) {
   if (k < 0.28 || k > 0.8) { sh.style.display = 'none'; ln.style.display = 'none'; return; }
   const T = clT(), blast = k >= CLB, ch = blast ? 1 : (k - 0.28) / (CLB - 0.28);
   sh.style.display = 'block'; sh.style.color = T.css;
-  const SHOUT = 'DOGS RULE';   // the shout builds up letter by letter while he charges, then the whole thing on the blast
-  sh.textContent = blast ? SHOUT + '!!!' : SHOUT.slice(0, 1 + Math.min(SHOUT.length - 1, Math.floor(ch * SHOUT.length))) + (ch > 0.85 ? '…' : '');
+  const SHOUT = '犬最強';   // "dogs are the STRONGEST" (dogs rule!): builds up one kanji at a time while he charges, then the whole thing on the blast
+  sh.textContent = blast ? SHOUT + '!!!' : SHOUT.slice(0, 1 + Math.min(SHOUT.length - 1, Math.floor(ch * SHOUT.length))) + (ch > 0.8 ? '…' : '');
   const sc = blast ? 1.15 + Math.max(0, 0.3 - (k - CLB) * 3) : 0.7 + ch * 0.45, jit = (blast ? 10 : 3 + ch * 6) * (Math.random() - 0.5);
   sh.style.transform = `translate(calc(-50% + ${jit}px),calc(-50% + ${jit * 0.7}px)) rotate(-6deg) scale(${sc})`;
   sh.style.opacity = k > 0.7 ? String(Math.max(0, 1 - (k - 0.7) / 0.1)) : '1';
