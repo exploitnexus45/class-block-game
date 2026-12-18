@@ -280,7 +280,7 @@ h3.sec { margin: 6px 0 0; font: 700 12px/1.3 var(--display); letter-spacing: .06
   <div class="row"><span>Dog</span><span id="dogstate">Doing laps</span></div>
   <div class="row"><span>Speed</span><span id="speed">0.0 b/s</span></div>
   <div class="row"><span>Best lap</span><span id="bestlap">—</span></div>
-  <div class="row"><span>Ghost Nugget (H)</span><span id="ghostst">on</span></div>
+  <div class="row"><span>Ghost Nugget (G)</span><span id="ghostst">on</span></div>
   <div class="row"><span>Golden bones</span><span id="bonesN" style="color:#ffd36b">0</span></div>
   <div class="row"><span>Hidden bones</span><span id="hidN">0 of 10</span></div>
   <div class="row"><span>Sky islands</span><span id="skycount">0 of 4</span></div>
@@ -1475,7 +1475,22 @@ function buildDog(st) {
   const [CORGI, CORGI_D, CREAM] = furCols(st.t || 0);
   // tricks spin the whole dog around its middle and hop it up
   let TR = null;
-  if (st.trick) {
+  if (st.trick && st.trick.kind in TRICK_LEN) {
+    const k = st.trick.kind, L = TRICK_LEN[k], t = st.trick.t, sm = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+    if (k === 'dead') {        // flops over onto his side, lies there with a twitch, then pops back up
+      const down = sm(t / 0.3) * (1 - sm((t - (L - 0.35)) / 0.3)), tw = t > 0.6 && t < L - 0.4 ? Math.sin(t * 30) * 0.03 * (Math.sin(t * 2.3) > 0.6 ? 1 : 0) : 0;
+      TR = (p) => { const q = rotZ(p, down * 1.57 + tw, [0, 0.05, 0]); return [q[0], q[1] - down * 0.05, q[2]]; };
+    } else if (k === 'rollover') {   // drops down and rolls right over on the ground, belly up halfway
+      const down = sm(t / 0.25) * (1 - sm((t - (L - 0.25)) / 0.22)), a = Math.PI * 2 * sm((t - 0.2) / (L - 0.45));
+      TR = (p) => { const q = rotZ(p, a, [0, 0.32, 0]); return [q[0], q[1] - down * 0.12, q[2]]; };
+    } else if (k === 'five') {       // sits back, rears up on his hind legs and slaps a high five
+      const up = sm(t / 0.4) * (1 - sm((t - (L - 0.35)) / 0.3)), slap = t > 0.75 && t < 1.15 ? Math.sin((t - 0.75) / 0.4 * Math.PI) * 0.35 : 0;
+      TR = (p) => { let q = rotX(p, -(1.05 + slap) * up, [0, 0.12, -0.32]); if (p[2] > 0.15 && p[1] < 0.35) q = [q[0] + 0.06 * up, q[1] + 0.1 * up + slap * 0.25 * (p[0] > 0 ? 1 : 0), q[2]]; return q; };
+    } else {                          // dance: up on his back legs, wiggling and spinning to the beat
+      const up = sm(t / 0.35) * (1 - sm((t - (L - 0.35)) / 0.3)), spin = Math.PI * 4 * sm((t - 0.3) / (L - 0.7)), wig = Math.sin(t * 16) * 0.18 * up, bob = Math.abs(Math.sin(t * 8)) * 0.12 * up;
+      TR = (p) => { let q = rotX(p, -1.0 * up, [0, 0.12, -0.32]); q = rotZ(q, wig, [0, 0.12, -0.32]); q = rotY(q, spin, [0, 0, -0.32]); return [q[0], q[1] + bob, q[2]]; };
+    }
+  } else if (st.trick) {
     const e = Math.min(1, st.trick.t / 0.9), a = Math.PI * 2 * (0.5 - 0.5 * Math.cos(Math.PI * e)), hop = Math.sin(Math.PI * e) * (st.trick.kind === 'hop' ? 1.6 : 0.9), P = [0, 0.4, 0];
     const k = st.trick.kind, rot = k === 'flip' ? (p) => rotX(p, -a, P) : k === 'spin' ? (p) => rotY(p, a, P) : k === 'roll' ? (p) => rotZ(p, a, P) : (p) => rotY(p, a * 0.5, P);
     TR = (p) => { const q = rot(p); return [q[0], q[1] + hop, q[2]]; };
@@ -5492,7 +5507,7 @@ function openShop() {
         if (WALLET.bones < L.price) { $('voteN').innerHTML = `You need <b>${(L.price - WALLET.bones).toLocaleString()} more golden bones</b> to become the ${L.name}.`; return; }
         WALLET.bones -= L.price; store.set('bones', WALLET.bones); LOOKS_OWNED.add(L.id); store.set('looksOwned', [...LOOKS_OWNED]); sfx('coin');
       }
-      MY_LOOK = L.id; store.set('look', MY_LOOK); sfx('click');
+      MY_LOOK = L.id; store.set('look', MY_LOOK); sfx('click'); try { showMoves(true); } catch (e) {}
       const sc = list.parentElement.scrollTop; openShop(); list.parentElement.scrollTop = sc;
     });
     list.appendChild(b);
@@ -5563,19 +5578,48 @@ function trailStep(st, dt) {
     FX.push({ x: bx + r() * 0.3 + (sw ? Math.cos(sw) * 0.3 : 0), y: st.y + 0.35 + R() * 0.3, z: bz + r() * 0.3 + (sw ? Math.sin(sw) * 0.3 : 0), vx: r() * spread, vy: TR[1] + R() * 2 * Math.sign(TR[1] || 1), vz: r() * spread, t: 0, life: TR[2], col: TR[0](), s: TR[3] });
   }
 }
+// ⌨️ MOVES CARD: what your look can do. Pops up when you pick a look; H shows/hides it anytime.
+const LOOK_MOVES = {
+  veteran: [['', 'The tough one: no special moves, just looks awesome 😎']],
+  classic: [['Y', 'POWER UP 🔥 (rise, aura, giant shockwave)'], ['U', 'Change power color (fire / gold / blue / red + black)']],
+  ninja: [['Right-click', 'Draw your katana'], ['Left-click', 'Slash'], ['Y', 'Throw a shuriken']],
+  astronaut: [['', 'Space suit + gold visor: no special moves yet 🚀']],
+  chef: [['Right-click', 'Pan FIRE flare + egg flip'], ['Y', 'Pancake flip'], ['U', 'Knife juggling']],
+  baseball: [['Right-click', 'Batting stance'], ['Left-click', 'SWING'], ['Y', 'Toss a ball up and smack it'], ['U', 'Bat flip trick']],
+  knight: [['Right-click', 'Raise your shield'], ['U', 'Sword spin + salute']],
+};
+const NUG_MOVES = [['T', 'Nugget trick (8 different ones!)'], ['X', 'Super Bark (Nugget level 3+)'], ['F', 'Ride Nugget'], ['Q', 'Whistle for Nugget'], ['R', 'Nugget power'], ['G', 'Ghost Nugget on/off'], ['K', 'Nugget Shop'], ['M', 'Mute']];
+let movesT = 0;
+function showMoves(auto) {
+  let el = $('movesCard');
+  if (!el) { el = document.createElement('div'); el.id = 'movesCard'; document.body.appendChild(el);
+    const st = document.createElement('style'); st.textContent = `#movesCard{position:fixed;left:14px;bottom:90px;z-index:40;width:min(330px,88vw);background:rgba(22,22,30,.92);color:#eee;border:2px solid #ffd36b;border-radius:12px;padding:10px 12px;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.5);transition:opacity .3s,transform .3s;pointer-events:none}
+#movesCard.off{opacity:0;transform:translateY(12px)}#movesCard h4{margin:0 0 6px;font-size:16px;color:#ffd36b}#movesCard h5{margin:8px 0 4px;font-size:12px;color:#9ad;letter-spacing:1px}
+#movesCard .r{display:flex;gap:8px;align-items:baseline;margin:3px 0}#movesCard kbd{flex:none;min-width:24px;text-align:center;background:#333;border:1px solid #666;border-bottom-width:3px;border-radius:5px;padding:0 6px;font:bold 12px inherit;color:#fff}#movesCard small{display:block;margin-top:8px;color:#999}`;
+    document.head.appendChild(st); }
+  const L = LOOKS.find((l) => l.id === MY_LOOK) || { name: MY_LOOK }, row = ([k, d]) => `<div class="r">${k ? `<kbd>${k}</kbd>` : ''}<span>${d}</span></div>`;
+  el.innerHTML = `<h4>🎮 ${L.name}</h4>${(LOOK_MOVES[MY_LOOK] || []).map(row).join('')}${scene === 'lobby' ? `<h5>🐶 NUGGET (LOBBY)</h5>${NUG_MOVES.map(row).join('')}` : ''}<small>Press <b>H</b> to ${auto ? 'show this again' : 'hide this'}</small>`;
+  el.classList.remove('off'); el.hidden = false; clearTimeout(movesT);
+  if (auto) movesT = setTimeout(() => el.classList.add('off'), 7000);
+}
+function toggleMoves() { const el = $('movesCard'); if (el && !el.classList.contains('off') && !el.hidden) { el.classList.add('off'); clearTimeout(movesT); } else showMoves(false); }
+addEventListener('keydown', (e) => { if (e.code !== 'KeyH' || e.repeat || (e.target && /INPUT|TEXTAREA/.test(e.target.tagName))) return; toggleMoves(); });
 // tricks: press T and Nugget shows off
-const TRICKS = ['flip', 'spin', 'roll', 'hop'];
+const TRICKS = ['flip', 'spin', 'roll', 'hop', 'dead', 'rollover', 'five', 'dance'];
+const TRICK_LEN = { dead: 2.4, rollover: 1.7, five: 1.9, dance: 2.3 };   // the new tricks take longer (the old ones are 0.9s)
+const trickLen = (k) => TRICK_LEN[k] || 0.9;
 let dogTrick = null;
 function doTrick() {
   if (scene !== 'lobby' || E.is_riding() || dogTrick) return;
   const kind = TRICKS[Math.floor(Math.random() * TRICKS.length)];
   dogTrick = { kind, t: 0 }; sfx('bark');
-  const name = { flip: 'BACKFLIP!', spin: 'SPIN!', roll: 'BARREL ROLL!', hop: 'SUPER HOP!' }[kind];
-  banner(name, 'Good boy, Nugget!', '#ffd36b', 1200);
+  const name = { flip: 'BACKFLIP!', spin: 'SPIN!', roll: 'BARREL ROLL!', hop: 'SUPER HOP!', dead: 'PLAY DEAD!', rollover: 'ROLL OVER!', five: 'HIGH FIVE!', dance: 'DANCE PARTY!' }[kind];
+  banner(name, kind === 'dead' ? 'Bang! ...he\'s fine, he\'s just acting 😂' : kind === 'five' ? 'Up top, Nugget! ✋' : 'Good boy, Nugget!', '#ffd36b', kind in TRICK_LEN ? 2000 : 1200);
+  if (kind === 'dead') setTimeout(() => sfx('whoosh'), 250); if (kind === 'five') setTimeout(() => sfx('slam'), 900); if (kind === 'dance') try { sfx('powCute'); } catch (e) {}
   const x = E.dog_x(), y = E.dog_y(), z = E.dog_z();
   for (let i = 0; i < 26 && FX.length < 240; i++) FX.push({ x, y: y + 0.6, z, vx: (Math.random() - 0.5) * 5, vy: 3 + Math.random() * 4, vz: (Math.random() - 0.5) * 5, t: 0, life: 0.9, col: hsl(Math.random(), 0.9, 0.6), s: 0.05 });
 }
-function trickStep(dt) { if (dogTrick) { dogTrick.t += dt; if (dogTrick.t > 0.95) dogTrick = null; } }
+function trickStep(dt) { if (dogTrick) { dogTrick.t += dt; if (dogTrick.t > trickLen(dogTrick.kind) + 0.05) dogTrick = null; } }
 // fireworks when you win
 const FW = [];
 function fireworks(n) { for (let i = 0; i < n; i++) FW.push({ t: i * 0.35 + Math.random() * 0.2 }); }
@@ -11356,7 +11400,7 @@ addEventListener('keydown', (e) => {
   if (SMP_ON && scene === 'survival' && G && G.smp && !anyDialog() && (e.code === 'Enter' || e.code === 'Slash' || e.code === 'KeyT')) { e.preventDefault(); SMP.openChat(e.code === 'Slash' ? '/' : ''); return; }
   if (e.code === 'KeyK' && scene === 'lobby' && !anyDialog()) openShop();
   if (e.code === 'KeyT' && scene === 'lobby' && !anyDialog()) doTrick();
-  if (e.code === 'KeyH' && scene === 'lobby') { race.ghostOn = !race.ghostOn; store.set('ghostOn', race.ghostOn); const el = document.getElementById('ghostst'); if (el) el.textContent = race.ghostOn ? 'on' : 'off'; say(race.ghostOn ? (race.ghost ? '<b>Ghost Nugget</b> on: race your best lap!' : '<b>Ghost Nugget</b> on. Set a lap first and your ghost will race you.') : 'Ghost Nugget off.', 3000); }
+  if (e.code === 'KeyG' && scene === 'lobby') { race.ghostOn = !race.ghostOn; store.set('ghostOn', race.ghostOn); const el = document.getElementById('ghostst'); if (el) el.textContent = race.ghostOn ? 'on' : 'off'; say(race.ghostOn ? (race.ghost ? '<b>Ghost Nugget</b> on: race your best lap!' : '<b>Ghost Nugget</b> on. Set a lap first and your ghost will race you.') : 'Ghost Nugget off.', 3000); }
   if (e.code === 'KeyF' && !anyDialog()) ride();
   if (/^Digit[1-9]$/.test(e.code) && !anyDialog()) pick(+e.code.slice(5) - 1);
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
@@ -15258,7 +15302,7 @@ document.body.appendChild(isleNameBox);
 if (location.hash.startsWith('#debug')) window.isleDbg = { go: isleGo, get I() { return ISLE; }, DEFS: ISLE_DEFS, LB: ISLE_LB, NET: ISLE_NET, path: islePath, respawn: isleRespawn, setYaw(y) { yaw = y; } };
 
 // test hook: only when the page is opened with #debug
-if (location.hash.startsWith('#debug')) window.cbg = { HUM, drawHuman, drawLook, RND, NINJA, CL, showAd, openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, VEH, LNET, DODGE, startDodge, dodgeStep, openSheepGames, showAd, FLUID, fluidLv, fluidStep, fluidKey, fluidPush, PIGEON, startPigeon, pigeonStep, sfx, sfxAt, mobVoice, ambStep, AMBI, get BUS() { return BUS; }, vehPlace, vehToggle, buildDog, RND, setMyLook: (l) => { MY_LOOK = l; }, syncSlots, slotAct, isleGo, get ISLE() { return ISLE; }, FISH, fishUse, fishStep, boatWater, SEA, ENDER, STRONGHOLD, shFrames, shPlan, shChestOpen, SH, END, genEnd, endPortalEnter, eyeThrow, pearlThrow, eyeInsert, portalOpen, keys, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
+if (location.hash.startsWith('#debug')) window.cbg = { HUM, drawHuman, drawLook, RND, NINJA, CL, showAd, showMoves, setTrick: (k) => { dogTrick = { kind: k, t: 0 }; }, getTrick: () => dogTrick, openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, VEH, LNET, DODGE, startDodge, dodgeStep, openSheepGames, showAd, FLUID, fluidLv, fluidStep, fluidKey, fluidPush, PIGEON, startPigeon, pigeonStep, sfx, sfxAt, mobVoice, ambStep, AMBI, get BUS() { return BUS; }, vehPlace, vehToggle, buildDog, RND, setMyLook: (l) => { MY_LOOK = l; }, syncSlots, slotAct, isleGo, get ISLE() { return ISLE; }, FISH, fishUse, fishStep, boatWater, SEA, ENDER, STRONGHOLD, shFrames, shPlan, shChestOpen, SH, END, genEnd, endPortalEnter, eyeThrow, pearlThrow, eyeInsert, portalOpen, keys, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
 
 // ---------- loop ----------
 setHotbar(LOBBY_SLOTS);
