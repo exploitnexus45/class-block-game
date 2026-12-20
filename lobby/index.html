@@ -290,6 +290,7 @@ h3.sec { margin: 6px 0 0; font: 700 12px/1.3 var(--display); letter-spacing: .06
   <div class="row"><span><i class="sw" style="background:var(--p2)"></i>Parkour</span><span>south</span></div>
   <div class="row"><span><i class="sw" style="background:var(--p3)"></i>Block Wars</span><span>north</span></div>
   <div class="row"><span><i class="sw" style="background:var(--p4)"></i>Spleef</span><span>snow arch</span></div>
+  <div class="row"><span><i class="sw" style="background:#ff5a1a"></i>Floor is Lava</span><span>lava gate</span></div>
   <div class="row"><span><i class="sw" style="background:#ffd36b"></i>Doggy SMP</span><span>gold ring</span></div>
 </aside>
 
@@ -2758,7 +2759,7 @@ function buildPlants() {
   const V = [], I = [];
   AMB.flowers = []; AMB.leaves = [];
   for (let x = 1; x < WW - 1; x++) for (let z = 1; z < WD - 1; z++) for (let y = 18; y < 39; y++) if (E.get_block(x, y, z) === 6 && !E.get_block(x, y - 1, z)) AMB.leaves.push([x, y, z]);
-  if (typeof scene !== 'undefined' && (scene === 'parkour' || scene === 'spleef' || scene === 'wars' || (scene === 'survival' && G && G.dim === 'nether'))) { plantCount = 0; return; }
+  if (typeof scene !== 'undefined' && (scene === 'parkour' || scene === 'spleef' || scene === 'lava' || scene === 'wars' || (scene === 'survival' && G && G.dim === 'nether'))) { plantCount = 0; return; }
   for (let x = 1; x < WW - 1; x++) for (let z = 1; z < WD - 1; z++) {
     let y = 39; while (y > 0 && !E.get_block(x, y, z)) y--;
     if (E.get_block(x, y, z) !== 1) continue;
@@ -2876,6 +2877,12 @@ function buildLobbyExtras() {
   for (let z = 23; z <= 26; z++) E.set_block(43, 21, z, 29);
   for (const z of [24, 25]) E.set_block(43, 22, z, 29);
   for (const z of [23, 26]) E.set_block(43, 22, z, 21);
+  // Floor is Lava: a fiery gate, the snow arch's twin on the other side
+  for (let x = 42; x <= 44; x++) for (let z = 37; z <= 42; z++) E.set_block(x, 16, z, z === 37 || z === 42 || x !== 43 ? 23 : 21);
+  for (let y = 17; y <= 21; y++) for (const z of [38, 41]) E.set_block(43, y, z, y % 2 ? 24 : 23);
+  for (let z = 38; z <= 41; z++) E.set_block(43, 21, z, 24);
+  for (const z of [39, 40]) E.set_block(43, 22, z, 24);
+  for (const z of [38, 41]) E.set_block(43, 22, z, 21);
   // trees in the new corners, inside the track
   for (const [tx, tz] of [[12, 12], [51, 12], [12, 51], [51, 51]]) {
     for (let y = 17; y <= 20; y++) E.set_block(tx, y, tz, 5);
@@ -2981,6 +2988,7 @@ const PORTALS = [
   { name: 'Block Wars', key: 'wars', mode: 4, note: 'story · endless · boss rush', color: 'var(--p3)', pos: [32.5, 22.6, 11.5] },
   { name: 'Spleef', key: 'spleef', mode: 5, note: 'dig the snow under the bots', color: 'var(--p4)', pos: [43.5, 22.2, 24.5] },
   { name: 'Doggy SMP', key: 'survival', mode: 1, smp: true, note: 'play together with your friends!', color: '#ffd36b', pos: [21.5, 25.4, 24.5] },
+  { name: 'Floor is Lava', key: 'lava', mode: 6, note: 'the lava rises: climb or melt!', color: '#ff5a1a', pos: [43.5, 22.2, 39.5] },
 ];
 const chatEl = $('chat');
 // your dog's name: Nugget unless you rename him in the shop (every message, label and board uses it)
@@ -10042,6 +10050,255 @@ const Spleef = {
     return `<h2>${this.M().name.toUpperCase()} · ROUND ${G.round}</h2><div class="big">${head}</div>${adm}${row(`You (${G.score.you || 0})`, G.spect ? '<span style="color:#ffd36b">admin</span>' : st(true))}${rows}${pw ? '<hr>' + pw : ''}<hr>${row('Win', SP_WIN + ' rounds')}${G.mode === 'classic' ? row('Click / right', 'dig / throw') : G.mode === 'snowball' ? row('Click', 'throw') : row('Tip', 'never stop!')}`;
   },
 };
+// ---------- 🌋 FLOOR IS LAVA: the lava rises, climb the towers, last one standing wins ----------
+// Four towers (one per corner) each have a spiral of hop-platforms around them; at the top, a bridge of hops climbs to the
+// golden crown in the middle. The lava starts slow and speeds up. Friends in the same game share one round (the player who
+// has been in the longest runs the clock and the bots and sends them in their room presence); bots fill the empty spots.
+const LV_BOTS = [
+  { name: 'BlazeyBo', shirt: [0.95, 0.35, 0.15], pants: [0.25, 0.2, 0.2], hat: [0.2, 0.2, 0.2] },
+  { name: 'JumpyJo', shirt: [0.3, 0.75, 0.35], pants: [0.2, 0.25, 0.35], hat: [0.95, 0.85, 0.2] },
+  { name: 'ClimbyCam', shirt: [0.3, 0.5, 0.95], pants: [0.3, 0.3, 0.32], hat: [0.9, 0.9, 0.95] },
+  { name: 'HotFeetHal', shirt: [0.7, 0.35, 0.85], pants: [0.2, 0.2, 0.25], hat: [0.95, 0.4, 0.15] },
+];
+const LV_COUNT = 5, LV_OVER = 6, LV_FLOOR = 6, LV_CROWN = 36, LV_LATE = 12;   // seconds of countdown / results; floor + crown heights; you can still jump in this many seconds after the start
+const lvRng = (seed) => { let a = seed >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+// how high the lava is, s seconds after GO (slow at first, faster and faster; reaches the crown after about 80 seconds)
+const lvLevel = (s) => s <= 0 ? LV_FLOOR - 1.2 : LV_FLOOR - 1.2 + 0.2 * s + 0.0028 * s * s;
+const Lava = {
+  title: 'FLOOR IS LAVA', yaw: 0, use: '-',
+  init() {
+    G = { state: 'count', rd: 0, rs: Date.now(), sd: (Math.random() * 1e9) | 0, layer: 0, bots: [], routes: [], alive: true, spect: false, fly: null, embers: [],
+      jt: Date.now(), name: cleanName(store.get('smpName')) || 'Player' + ((Math.random() * 900 + 100) | 0), color: store.get('smpColor') || SMP_COLORS[(Math.random() * SMP_COLORS.length) | 0],
+      wins: store.get('lavaWins') || 0, played: store.get('lavaPlayed') || 0, r: null, host: true, presT: 0, others: new Map(), said: {}, result: null, lastL: -99, joinedLate: false };
+    setHotbar([]);
+    this.newRound(1, Date.now(), G.sd);
+    say('<b style="color:#ff7a1a">FLOOR IS LAVA!</b> The lava rises and rises. Jump up the platforms around your tower, cross to the <b>golden crown</b> in the middle, and be the last one standing!', 14000);
+    this.joinRoom();
+  },
+  // ---------- the map (the same for everyone in a round: it only depends on the seed) ----------
+  build(seed) {
+    const R = lvRng(seed), set = (x, y, z, id) => { if (x >= 0 && x < 64 && z >= 0 && z < 64 && y >= 0 && y < 40) E.set_block(x, y, z, id); };
+    for (let y = 0; y < 40; y++) for (let z = 0; z < 64; z++) for (let x = 0; x < 64; x++) if (E.get_block(x, y, z)) E.set_block(x, y, z, 0);
+    for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) {
+      const r = Math.hypot(x + 0.5 - 32, z + 0.5 - 32);
+      set(x, 1, z, 11);
+      if (r < 27) { set(x, LV_FLOOR, z, r > 25.5 ? 12 : 1); for (let y = 2; y < LV_FLOOR; y++) set(x, y, z, y < 4 ? 3 : 2); }
+      else for (let y = 2; y <= 3; y++) set(x, y, z, LAVA);
+    }
+    const cols = [24, 27, 26, 28], routes = [];
+    for (let q = 0; q < 4; q++) {
+      const sx = q === 0 || q === 3 ? -1 : 1, sz = q < 2 ? -1 : 1, tx = 32 + sx * 12, tz = 32 + sz * 12, col = cols[q];
+      // the tower: a 3x3 stone-brick pillar with glowstone stripes
+      for (let y = LV_FLOOR + 1; y <= 29; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) set(tx + dx, y, tz + dz, y % 6 === 0 && (dx === 0 || dz === 0) ? 21 : (dx + dz + y) % 5 === 0 ? 57 : 8);
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) + Math.abs(dz) <= 2) set(tx + dx, 30, tz + dz, col);   // a little roof with a flag
+      for (let y = 31; y <= 33; y++) set(tx, y, tz, 5); set(tx + sx, 33, tz, col); set(tx + sx, 32, tz, col);
+      // the spiral of hops around the tower (2x2 platforms low down, single blocks higher up)
+      const W = [], a0 = Math.atan2(32 - tz, 32 - tx) + Math.PI + (R() - 0.5) * 0.6, dir = R() < 0.5 ? 1 : -1;
+      const startX = tx + Math.cos(a0) * 5.5, startZ = tz + Math.sin(a0) * 5.5;
+      W.push([startX, LV_FLOOR + 1, startZ]);
+      for (let i = 0; i < 23; i++) {
+        const a = a0 + dir * (i + 1) * 0.72, rad = 3.6 + Math.sin(i * 1.7 + seed) * 0.3, y = LV_FLOOR + 1 + i;
+        const x = Math.floor(tx + Math.cos(a) * rad), z = Math.floor(tz + Math.sin(a) * rad), big = i < 9 || R() < 0.3;
+        set(x, y, z, col); if (big) { set(x + 1, y, z, col); set(x, y, z + 1, col); set(x + 1, y, z + 1, col); }
+        if (i % 7 === 6) set(x, y, z, 21);   // a glowing step now and then
+        W.push([x + (big ? 1 : 0.5), y + 1, z + (big ? 1 : 0.5)]);
+      }
+      // the bridge: hops from the roof of the tower up to the crown
+      const last = W[W.length - 1]; W.push([tx + 0.5 + sx * -1, 31, tz + 0.5 + sz * -1]);
+      const ex = W[W.length - 1];
+      for (let k = 1; k <= 5; k++) {
+        const f = k / 6.5, x = Math.floor(ex[0] + (32 - ex[0]) * f + (R() - 0.5) * 0.6), z = Math.floor(ex[2] + (32 - ex[2]) * f + (R() - 0.5) * 0.6), y = 30 + k;
+        set(x, y, z, k === 5 ? 10 : col); W.push([x + 0.5, y + 1, z + 0.5]);
+      }
+      W.push([32 + sx * 0.8, LV_CROWN + 1, 32 + sz * 0.8]);
+      routes.push({ q, tx, tz, col, W, spawn: [startX, LV_FLOOR + 1, startZ] }); void last;
+    }
+    for (let dx = -2; dx <= 1; dx++) for (let dz = -2; dz <= 1; dz++) set(32 + dx, LV_CROWN, 32 + dz, 10);   // the golden crown
+    for (const [dx, dz] of [[-2, -2], [1, -2], [-2, 1], [1, 1]]) set(32 + dx, LV_CROWN + 1, 32 + dz, 25);
+    for (let k = 0; k < 18; k++) { const x = 4 + Math.floor(R() * 56), z = 4 + Math.floor(R() * 56); if (Math.hypot(x - 32, z - 32) < 25 && !E.get_block(x, LV_FLOOR + 1, z)) { set(x, LV_FLOOR + 1, z, R() < 0.5 ? 12 : 9); } }   // rocks on the ground
+    uploadWorld(); worldDirty = false;
+    return routes;
+  },
+  // ---------- rounds ----------
+  newRound(rd, rs, sd) {
+    G.rd = rd; G.rs = rs; G.sd = sd; G.layer = LV_FLOOR - 2; G.state = 'count'; G.result = null; G.said = {}; G.lastL = -99;
+    G.routes = this.build(sd);
+    const late = (Date.now() - rs) / 1000 > LV_COUNT + LV_LATE;
+    const humans = this.humans(), myIdx = Math.max(0, humans.findIndex((h) => h.me)), route = G.routes[myIdx % 4];
+    G.alive = !late; G.spect = late; G.joinedLate = late; G.fly = null; G.myRoute = route.q;
+    if (late) { this.toSpectate(false); say('This round already started, so you are <b>watching</b> it. You are in the next round!', 8000); }
+    else { const [x, y, z] = route.spawn; E.set_spawn(x, y, z); E.set_player(x, y, z); yaw = Math.atan2(route.tx + 0.5 - x, route.tz + 0.5 - z); pitch = 0.15; }
+    // bots fill the empty towers (only the host runs them; everyone else draws them from the host's presence)
+    G.bots = [];
+    if (G.host) { const nb = Math.max(0, 4 - humans.length); for (let i = 0; i < nb; i++) { const r = G.routes[(humans.length + i) % 4], B = LV_BOTS[i]; G.bots.push({ ...B, route: r.q, i: 0, x: r.W[0][0] + (i % 2) * 0.6, y: r.W[0][1], z: r.W[0][2], yaw: 0, hop: null, wait: 1 + Math.random(), alive: true, skill: 0.55 + Math.random() * 0.45, t: Math.random() * 5, out: 0 }); } }
+    G.played++; store.set('lavaPlayed', G.played);
+    banner(`ROUND ${rd}`, 'The floor is LAVA! Climb!', '#ff7a1a', 2200);
+  },
+  elapsed() { return (Date.now() - G.rs) / 1000 - LV_COUNT; },
+  level() { return lvLevel(this.elapsed()); },
+  // ---------- multiplayer ----------
+  async joinRoom() {
+    try { if (!NET.roomNs) await Promise.race([NET.connect(), new Promise((r) => setTimeout(r, 3000))]); if (!NET.roomNs || scene !== 'lava') return;
+      const r = await NET.roomNs.join('lava'); if (scene !== 'lava' || !G) { r.leave().catch(() => {}); return; } G.r = r;
+      G.unsub = r.onPeers((ch) => { for (const p of ch.joined) if (!p.sameTab && p.presence && p.presence.n) say(`<span style="color:#ff9a3c">${esc(cleanName(p.presence.n))} joined Floor is Lava!</span>`, 5000); }, () => {});
+      this.presence(true);
+    } catch (e) { G.r = null; }
+  },
+  cleanup() { if (G && G.r) { try { G.unsub && G.unsub(); } catch (e) {} G.r.leave().catch(() => {}); G.r = null; } },
+  peers() { if (!G.r) return []; try { return G.r.peers().filter((p) => p.presence && Number.isFinite(p.presence.jt)); } catch (e) { return []; } },
+  humans() {
+    const list = [{ me: true, jt: G.jt, peer: 'me', n: G.name }];
+    for (const p of this.peers()) if (!p.sameTab) list.push({ me: false, jt: p.presence.jt, peer: p.peer, n: cleanName(p.presence.n) || 'Player', p: p.presence });
+    return list.sort((a, b) => a.jt - b.jt || String(a.peer).localeCompare(String(b.peer)));
+  },
+  hostPeer() { const h = this.humans()[0]; return h && !h.me ? h : null; },
+  presence(force) {
+    if (!G.r) return;
+    const p = { n: G.name, c: G.color, jt: G.jt, rd: G.rd, a: G.alive ? 1 : 0, x: +E.player_x().toFixed(2), y: +E.player_y().toFixed(2), z: +E.player_z().toFixed(2), yw: +yaw.toFixed(2), sk: MY_LOOK };
+    if (G.host) { p.rs = G.rs; p.sd = G.sd; p.b = G.bots.map((b) => [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2), +b.yaw.toFixed(2), b.alive ? 1 : 0, LV_BOTS.findIndex((q) => q.name === b.name)]); }
+    const j = JSON.stringify(p); if (!force && j === G.lastPres) return; G.lastPres = j;
+    G.r.presence(p).catch(() => {});
+  },
+  syncPeers(dt) {
+    const live = new Set();
+    for (const h of this.humans()) {
+      if (h.me) continue; const q = h.p; if (![q.x, q.y, q.z].every(Number.isFinite)) continue;
+      live.add(h.peer); let o = G.others.get(h.peer);
+      if (!o) { o = { x: q.x, y: q.y, z: q.z, yaw: q.yw || 0, t: 0 }; G.others.set(h.peer, o); }
+      Object.assign(o, { tx: q.x, ty: q.y, tz: q.z, tyaw: +q.yw || 0, n: h.n, c: /^#[0-9a-f]{6}$/i.test(q.c || '') ? q.c : '#ffffff', a: q.a === 1, rd: q.rd });
+      const k = Math.min(1, dt * 12), mv = Math.hypot(o.tx - o.x, o.tz - o.z); if (mv > 6) { o.x = o.tx; o.y = o.ty; o.z = o.tz; }
+      o.mv = mv > 0.05; o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.z += (o.tz - o.z) * k; o.yaw += (o.tyaw - o.yaw) * k; o.t += dt;
+    }
+    for (const k of G.others.keys()) if (!live.has(k)) G.others.delete(k);
+    // follow the host: their round, their clock, their bots
+    const host = this.hostPeer();
+    G.host = !host;
+    if (host) {
+      const q = host.p;
+      if (Number.isFinite(q.rd) && Number.isFinite(q.rs) && Number.isFinite(q.sd) && (q.rd !== G.rd || q.rs !== G.rs)) this.newRound(q.rd, q.rs, q.sd);
+      if (Array.isArray(q.b)) {
+        G.bots = q.b.slice(0, 4).map((a, i) => { const old = G.bots[i] || {}, B = LV_BOTS[a[5]] || LV_BOTS[i % 4];
+          const b = { ...B, x: old.x != null ? old.x : a[0], y: old.y != null ? old.y : a[1], z: old.z != null ? old.z : a[2], yaw: a[3], alive: a[4] === 1, t: (old.t || 0) + dt };
+          const k = Math.min(1, dt * 12); b.mv = Math.hypot(a[0] - b.x, a[2] - b.z) > 0.03; b.x += (a[0] - b.x) * k; b.y += (a[1] - b.y) * k; b.z += (a[2] - b.z) * k; return b; });
+      }
+    }
+  },
+  // ---------- bots climb their tower's hops, with little pauses and the odd slip ----------
+  botStep(b, dt, L) {
+    b.t += dt;
+    if (!b.alive) return;
+    if (b.route == null) { if (b.y < L - 0.2) { b.alive = false; this.melt(b.x, L, b.z); } return; }   // a bot we took over from a host who left: it just stands still
+    const W = G.routes[b.route].W;
+    if (b.hop) {
+      b.hop.t += dt; const k = Math.min(1, b.hop.t / b.hop.dur), [a, c] = [b.hop.from, b.hop.to];
+      b.x = a[0] + (c[0] - a[0]) * k; b.z = a[2] + (c[2] - a[2]) * k; b.y = a[1] + (c[1] - a[1]) * k + Math.sin(k * Math.PI) * (b.hop.fall ? 0.4 : 1.1);
+      b.yaw = Math.atan2(c[0] - a[0], c[2] - a[2]);
+      if (k >= 1) { b.i = b.hop.ti; b.hop = null; b.wait = b.i >= W.length - 1 ? 99 : (0.15 + Math.random() * 0.9) / b.skill; if (L > b.y - 3.5) b.wait *= 0.35; }
+    } else if (G.state === 'run' && b.i < W.length - 1) {
+      b.wait -= dt;
+      if (b.wait <= 0) {
+        const miss = Math.random() < 0.045 * (1.3 - b.skill) && b.i > 2;
+        if (miss) { const ti = Math.max(0, b.i - 2 - ((Math.random() * 3) | 0)), to = W[ti]; b.hop = { from: [b.x, b.y, b.z], to: [to[0] + (Math.random() - 0.5) * 0.4, to[1], to[2]], t: 0, dur: 0.7, ti, fall: true }; }
+        else b.hop = { from: [b.x, b.y, b.z], to: W[b.i + 1], t: 0, dur: 0.42 + Math.random() * 0.15, ti: b.i + 1 };
+      }
+    } else if (b.i >= W.length - 1) {   // on the crown: shuffle about a bit
+      b.yaw += Math.sin(b.t * 0.7) * dt;
+    }
+    if (b.y < L - 0.2 && G.state === 'run') { b.alive = false; this.melt(b.x, L, b.z); banner(`${b.name.toUpperCase()} MELTED!`, `${this.aliveCount()} left`, '#ff7a1a', 1400); }
+  },
+  melt(x, y, z) {
+    sfx('splash');
+    for (let k = 0; k < 24 && FX.length < 260; k++) FX.push({ x, y: y + 0.3, z, vx: (Math.random() - 0.5) * 5, vy: 3 + Math.random() * 5, vz: (Math.random() - 0.5) * 5, t: 0, life: 0.9, col: Math.random() < 0.5 ? [1, 0.45, 0.05] : [1, 0.85, 0.3], s: 0.06 });
+  },
+  aliveList() {
+    const out = [];
+    if (!G.joinedLate) out.push({ n: 'You', a: G.alive, me: true });
+    for (const o of G.others.values()) if (o.rd === G.rd) out.push({ n: o.n, a: o.a });
+    for (const b of G.bots) out.push({ n: b.name, a: b.alive, bot: true });
+    return out;
+  },
+  aliveCount() { return this.aliveList().filter((p) => p.a).length; },
+  toSpectate(died) {
+    G.alive = false; G.spect = true;
+    G.fly = { x: 32.5, y: Math.max(this.level() + 9, 24), z: 6.5 }; E.set_player(G.fly.x, G.fly.y, G.fly.z); yaw = 0; pitch = -0.45;
+    if (died) { banner('YOU MELTED!', 'Now you are a ghost: fly with WASD, Space up, Shift down', '#ff7a1a', 3000); sfx('hurt'); }
+  },
+  update(dt, ret) {
+    G.presT -= dt; if (G.presT <= 0) { G.presT = 0.1; this.syncPeers(0.1); this.presence(); }
+    const el = this.elapsed(), L = this.level();
+    // count down, then GO
+    if (G.state === 'count') {
+      const left = Math.ceil(-el); if (left !== G.lastCount && left > 0 && left <= 3) { banner(String(left), '', '#ffd36b', 700); sfx('click'); } G.lastCount = left;
+      if (el >= 0) { G.state = 'run'; banner('GO!', 'The lava is rising!', '#ff5a1a', 1100); sfx('wave'); }
+    }
+    // pour the lava in, one layer at a time
+    const top = Math.min(39, Math.floor(L));
+    if (top > G.layer) {
+      for (let y = Math.max(2, G.layer + 1); y <= top; y++) for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) if (!E.get_block(x, y, z)) E.set_block(x, y, z, LAVA);
+      G.layer = top; worldDirty = true;
+      if (top >= LV_FLOOR + 1 && !G.said.floor) { G.said.floor = 1; banner('THE FLOOR IS LAVA!', 'Get up the platforms!', '#ff5a1a', 1800); }
+      if (top >= 20 && !G.said.half) { G.said.half = 1; banner('HALFWAY UP!', 'The lava is speeding up...', '#ff9a3c', 1600); }
+      if (top >= 30 && !G.said.top) { G.said.top = 1; banner('TO THE CROWN!', 'Cross the bridge to the middle!', '#ffd36b', 1800); }
+    }
+    // embers drifting up off the lava
+    const px = E.player_x(), py = E.player_y(), pz = E.player_z();
+    if (FX.length < 220 && Math.random() < 0.7) { const a = Math.random() * 6.28, r = 2 + Math.random() * 14; FX.push({ x: px + Math.cos(a) * r, y: L + 0.1, z: pz + Math.sin(a) * r, vx: (Math.random() - 0.5) * 0.4, vy: 1.5 + Math.random() * 2, vz: (Math.random() - 0.5) * 0.4, t: 0, life: 1.2, col: Math.random() < 0.5 ? [1, 0.55, 0.1] : [1, 0.85, 0.35], s: 0.035 }); }
+    // you
+    if (G.alive && G.state === 'run' && (py < L - 0.25 || ret === -1)) { this.melt(px, L, pz); this.toSpectate(true); this.presence(true); }
+    if (G.spect && G.fly) {
+      const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - joy.y, sd = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + joy.x;
+      const up = (keys.Space || touchJump ? 1 : 0) - (keys.ShiftLeft || keys.ShiftRight ? 1 : 0), sp = 13, sy = Math.sin(yaw), cy = Math.cos(yaw);
+      G.fly.x = Math.max(-10, Math.min(74, G.fly.x + (sy * f - cy * sd) * sp * dt)); G.fly.z = Math.max(-10, Math.min(74, G.fly.z + (cy * f + sy * sd) * sp * dt));
+      G.fly.y = Math.max(L + 1.5, Math.min(60, G.fly.y + up * sp * dt)); E.set_player(G.fly.x, G.fly.y, G.fly.z);
+    }
+    if (G.alive && G.state === 'run' && py >= LV_CROWN + 0.9 && Math.hypot(px - 32, pz - 32) < 3.5 && !G.said.crown) { G.said.crown = 1; banner('YOU MADE IT TO THE CROWN!', 'Now stay alive!', '#ffd36b', 1800); earn(3, 'reached the crown'); }
+    // bots (the host runs them)
+    const now = performance.now(), rdt = Math.min(0.5, G.lastNow ? (now - G.lastNow) / 1000 : dt); G.lastNow = now;   // bots run on the real clock, like the lava
+    if (G.host) for (const b of G.bots) this.botStep(b, rdt, L);
+    else for (const b of G.bots) if (b.alive === false && !b.saidOut) { b.saidOut = true; this.melt(b.x, L, b.z); }
+    // the round ends when one (or nobody) is left, or the lava swallows the crown
+    if (G.state === 'run') {
+      const list = this.aliveList(), alive = list.filter((p) => p.a), total = list.length;
+      const crownGone = L >= LV_CROWN + 0.95;
+      if ((total > 1 && alive.length <= 1) || alive.length === 0 || crownGone) {
+        G.state = 'over'; G.overT = LV_OVER;
+        const meWon = alive.some((p) => p.me);
+        const who = alive.length === 0 ? 'NOBODY SURVIVED!' : alive.length === 1 ? (meWon ? 'YOU WIN!' : `${alive[0].n.toUpperCase()} WINS!`) : `${alive.length} SURVIVORS WIN!`;
+        if (meWon) { G.wins++; store.set('lavaWins', G.wins); earn(alive.length === 1 ? 10 : 6, 'Floor is Lava win'); fireworks(5); } else if (!G.joinedLate) earn(1, 'Floor is Lava');
+        banner(who, alive.length > 1 ? alive.map((p) => p.n).join(' · ') : 'Next round in a few seconds…', meWon ? '#ffd36b' : '#ff9a3c', 3800);
+        G.result = who;
+      }
+    } else if (G.state === 'over') {
+      G.overT -= dt;
+      if (G.overT <= 0 && G.host) { G.overT = 99; this.newRound(G.rd + 1, Date.now(), (Math.random() * 1e9) | 0); this.presence(true); }
+    }
+  },
+  // ---------- drawing ----------
+  drawPerson(V, I, p, col) {
+    const o = [p.x, p.y, p.z], y = p.yaw || 0, sw = p.mv ? Math.sin(p.t * 10) * 0.35 : 0;
+    const box = (c, h, cl) => pushBox(V, I, o, c, h, cl, y, 0), skin = [0.93, 0.76, 0.6];
+    for (const s of [1, -1]) box([s * 0.12, 0.37, sw * s * 0.25], [0.11, 0.37, 0.11], col.pants);
+    box([0, 1.1, 0], [0.26, 0.36, 0.14], col.shirt);
+    for (const s of [1, -1]) box([s * 0.37, 1.12, -sw * s * 0.25], [0.1, 0.34, 0.1], col.shirt);
+    box([0, 1.7, 0], [0.24, 0.24, 0.24], skin);
+    for (const s of [1, -1]) box([s * 0.1, 1.72, 0.245], [0.04, 0.04, 0.006], [0.1, 0.1, 0.15]);
+    box([0, 1.98, 0], [0.26, 0.06, 0.26], col.hat); box([0, 2.08, 0], [0.16, 0.08, 0.16], col.hat);
+  },
+  draw(V, I) {
+    for (const b of G.bots) if (b.alive) this.drawPerson(V, I, b, b);
+    const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+    for (const o of G.others.values()) if (o.a && o.rd === G.rd) { const c = hex(o.c); this.drawPerson(V, I, o, { shirt: c, pants: [0.2, 0.22, 0.4], hat: c.map((v) => v * 0.6) }); }
+    // a shimmering heat glow on top of the lava
+    const L = this.level(), t = performance.now() / 1000, px = E.player_x(), pz = E.player_z();
+    for (let i = 0; i < 30; i++) { const a = i * 2.4 + t * 0.2, r = 3 + (i * 7) % 18; pushBox(V, I, [px + Math.cos(a) * r, L + 0.02 + Math.sin(t * 3 + i) * 0.03, pz + Math.sin(a) * r], [0, 0, 0], [0.5, 0.02, 0.5], [1, 0.75, 0.25], a, 3); }
+  },
+  board() {
+    const L = this.level(), list = this.aliveList(), st = (a) => a ? '<span style="color:#6fbf4a">alive</span>' : '<span style="color:#ff5a1a">melted</span>';
+    const head = G.state === 'count' ? 'Get ready… ' + Math.max(0, Math.ceil(-this.elapsed())) : G.state === 'over' ? (G.result || 'Round over') : fmtTime(Math.max(0, this.elapsed()));
+    const online = G.others.size ? `${G.others.size + 1} players online` : 'just you + bots';
+    return `<h2>FLOOR IS LAVA · ROUND ${G.rd}</h2><div class="big">${head}</div>${row('Lava height', Math.max(0, L - LV_FLOOR).toFixed(1) + ' / ' + (LV_CROWN - LV_FLOOR))}${row('Players', online)}<hr>${list.map((p) => row(p.n + (p.bot ? ' 🤖' : ''), st(p.a))).join('')}<hr>${row('Wins', `${G.wins} of ${G.played}`)}${G.spect ? row('Ghost', 'WASD · Space / Shift') : ''}`;
+  },
+};
 // ---------- 2-PLAYER NUGGET RACE (split screen, one keyboard) ----------
 // Player 1: W A S D + Left Shift turbo. Player 2: arrow keys + Right Shift (or Enter) turbo. 3 laps.
 const DUO_KEYS = [
@@ -11315,18 +11572,19 @@ const SMP = {
 };
 NET.connect();
 
-const GAMES = { survival: Survival, build: Build, parkour: Parkour, wars: Wars, spleef: Spleef, duo: Duo };
+const GAMES = { survival: Survival, build: Build, parkour: Parkour, wars: Wars, spleef: Spleef, duo: Duo, lava: Lava };
 
 // ---------- scene switching ----------
 function loadWorld(mode) {
   isleOff(true);   // leaving a Nugget race island
   useWasm();
   if (E.is_riding()) E.toggle_ride();
-  if (mode === 0) { E.generate(20261108); buildLobbyExtras(); } else E.generate_scene(mode === 5 ? 3 : mode, 20261108);
+  if (mode === 0) { E.generate(20261108); buildLobbyExtras(); } else E.generate_scene(mode === 5 || mode === 6 ? 3 : mode, 20261108);
   E.respawn_player(); uploadWorld(); worldDirty = false;
 }
 function resetHud() {
   if (typeof Duo !== 'undefined') Duo.cleanup();
+  try { if (scene === 'lava' || (G && G.r && G.rd != null)) Lava.cleanup(); } catch (e) {}
   $('minebar').hidden = true; $('prompt').hidden = true; $('ridebar').hidden = true;
   closeMenu(); closeCraft(); $('result').hidden = true; $('vote').hidden = true; clearInterval(voteTimer);
   $('gunHud').hidden = true; $('scope').hidden = true; $('reddot').hidden = true; GUN.adsK = 0; $('board').style.visibility = ''; GUN.reload = null;
@@ -15302,7 +15560,7 @@ document.body.appendChild(isleNameBox);
 if (location.hash.startsWith('#debug')) window.isleDbg = { go: isleGo, get I() { return ISLE; }, DEFS: ISLE_DEFS, LB: ISLE_LB, NET: ISLE_NET, path: islePath, respawn: isleRespawn, setYaw(y) { yaw = y; } };
 
 // test hook: only when the page is opened with #debug
-if (location.hash.startsWith('#debug')) window.cbg = { HUM, drawHuman, drawLook, RND, NINJA, CL, showAd, showMoves, setTrick: (k) => { dogTrick = { kind: k, t: 0 }; }, getTrick: () => dogTrick, openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, VEH, LNET, DODGE, startDodge, dodgeStep, openSheepGames, showAd, FLUID, fluidLv, fluidStep, fluidKey, fluidPush, PIGEON, startPigeon, pigeonStep, sfx, sfxAt, mobVoice, ambStep, AMBI, get BUS() { return BUS; }, vehPlace, vehToggle, buildDog, RND, setMyLook: (l) => { MY_LOOK = l; }, syncSlots, slotAct, isleGo, get ISLE() { return ISLE; }, FISH, fishUse, fishStep, boatWater, SEA, ENDER, STRONGHOLD, shFrames, shPlan, shChestOpen, SH, END, genEnd, endPortalEnter, eyeThrow, pearlThrow, eyeInsert, portalOpen, keys, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
+if (location.hash.startsWith('#debug')) window.cbg = { HUM, drawHuman, drawLook, RND, getG: () => G, Lava, shiftLava: (sec) => { G.rs -= sec * 1000; }, NINJA, CL, showAd, showMoves, setTrick: (k) => { dogTrick = { kind: k, t: 0 }; }, getTrick: () => dogTrick, openEnchant, placeTorch, curTorches, ench, GUN, GUNS, gunFire, gunStep, heldGun, NUGL, nugXP, nugLevel, HERD, startHerding, herdStep, superBark, JOBS, jobAct, jobsGUI, fetchSad, startRevenge, CUT, nuggetPortrait, party, POST, setFancy, fetchStep, achPoll, WX, weatherSet, lightning, FETCH, throwBall, ach, ACH_GOT, openAch, dailyCheck, RECIPES, doCraft, setBlock, pick, TILE, cubeIcon, itemIcon, get TEXMODE() { return TEXMODE; }, SMP, NET, get SMP_ON() { return SMP_ON; }, survivalState, WALLET, NUG, openShop, doTrick, BONE_SPOTS, BONES_FOUND, PADS, STRIPS, get boostT() { return boostT; }, fireworks, earn, ringDist, Duo, keys, ghostAt, get playing() { return playing; }, get joining() { return joining; }, Spleef, Parkour, genCourse, encodeCourse, decodeCourse, redraw() { worldDirty = true; }, lightVerts, Wars, FOES, openTable, MOBS, openInv, Build, get eye() { return [curEye, curDir]; }, Survival, rayAny, openFurnace, get selected() { return selected; }, skyIslands, skyProg, SKY_HOPS, turn, get E() { return E; }, VEH, LNET, DODGE, startDodge, dodgeStep, openSheepGames, showAd, FLUID, fluidLv, fluidStep, fluidKey, fluidPush, PIGEON, startPigeon, pigeonStep, sfx, sfxAt, mobVoice, ambStep, AMBI, get BUS() { return BUS; }, vehPlace, vehToggle, buildDog, RND, setMyLook: (l) => { MY_LOOK = l; }, syncSlots, slotAct, isleGo, get ISLE() { return ISLE; }, FISH, fishUse, fishStep, boatWater, SEA, ENDER, STRONGHOLD, shFrames, shPlan, shChestOpen, SH, END, genEnd, endPortalEnter, eyeThrow, pearlThrow, eyeInsert, portalOpen, keys, get WW() { return WW; }, useWasm, BIGR, setBlock, loadGame, toLobby, race, ride, Build, Wars, get G() { return G; }, get scene() { return scene; }, setLook(y, p) { yaw = y; pitch = p; } };
 
 // ---------- loop ----------
 setHotbar(LOBBY_SLOTS);
@@ -15390,7 +15648,7 @@ function frameInner(now) {
     if (ret === -1) { if (ISLE) isleRespawn(); else say('You fell off the island! Back to spawn.'); }
     if (playing) { if (ISLE) isleStep(dt); else { raceStep(dt); skyStep(); boneStep(); } }
     trickStep(dt);
-    if (playing && !joining && !ISLE && !E.is_riding()) { const px = E.player_x(), pz = E.player_z(), py = E.player_y(); if (px > 42.7 && px < 43.3 && pz > 24 && pz < 26 && py < 19) startJoin(4); if (px > 20.7 && px < 21.3 && pz > 23 && pz < 26 && py < 21) startJoin(5); }
+    if (playing && !joining && !ISLE && !E.is_riding()) { const px = E.player_x(), pz = E.player_z(), py = E.player_y(); if (px > 42.7 && px < 43.3 && pz > 24 && pz < 26 && py < 19) startJoin(4); if (px > 42.7 && px < 43.3 && pz > 39 && pz < 41 && py < 19) startJoin(6); if (px > 20.7 && px < 21.3 && pz > 23 && pz < 26 && py < 21) startJoin(5); }
   } else if (G && !G.over && playing && !blocked) {
     const game = GAMES[scene];
     game.update(dt, ret);
@@ -15496,7 +15754,7 @@ function frameInner(now) {
   // bots + snowballs
   {
     const V = [], I = [];
-    if ((scene === 'wars' || scene === 'survival' || scene === 'parkour' || scene === 'spleef') && G) GAMES[scene].draw(V, I);
+    if ((scene === 'wars' || scene === 'survival' || scene === 'parkour' || scene === 'spleef' || scene === 'lava') && G) GAMES[scene].draw(V, I);
     if ((camView || VEH.v) && playing && !cam && !scopedIn()) drawMe(V, I, riding, dt);
     drawVehicles(V, I, performance.now() / 1000); drawFishing(V, I); drawSea(V, I); drawEnder(V, I); drawEndFx(V, I); drawBB(V, I); drawStars(V, I); drawClPow(V, I);
     drawParty(V, I); ambientFX(dt, V); drawWeather(V, I); drawGunWorld(V, I); drawTorches(V, I); if (lobby) { drawFetch(V, I); drawSad(V, I); drawHerd(V, I); if (!ISLE) { drawDodge(V, I); drawPigeon(V, I); drawLobbyPeers(V, I); } }
