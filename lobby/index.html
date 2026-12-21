@@ -10060,6 +10060,7 @@ const LV_BOTS = [
   { name: 'ClimbyCam', shirt: [0.3, 0.5, 0.95], pants: [0.3, 0.3, 0.32], hat: [0.9, 0.9, 0.95] },
   { name: 'HotFeetHal', shirt: [0.7, 0.35, 0.85], pants: [0.2, 0.2, 0.25], hat: [0.95, 0.4, 0.15] },
 ];
+const LV_CRACK = 58, LV_CRUMBLE = 0.9, LV_BACK = 4.9;   // cracked platforms: fall 0.9 s after someone lands on them, come back 4 s later
 const LV_COUNT = 5, LV_OVER = 6, LV_FLOOR = 6, LV_CROWN = 36, LV_LATE = 12;   // seconds of countdown / results; floor + crown heights; you can still jump in this many seconds after the start
 const lvRng = (seed) => { let a = seed >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 // how high the lava is, s seconds after GO (slow at first, faster and faster; reaches the crown after about 80 seconds)
@@ -10085,7 +10086,8 @@ const Lava = {
       if (r < 27) { set(x, LV_FLOOR, z, r > 25.5 ? 12 : 1); for (let y = 2; y < LV_FLOOR; y++) set(x, y, z, y < 4 ? 3 : 2); }
       else for (let y = 2; y <= 3; y++) set(x, y, z, LAVA);
     }
-    const cols = [24, 27, 26, 28], routes = [];
+    const cols = [24, 27, 26, 28], routes = []; G.crumbly = new Map(); G.crumb = new Map();
+    const crack = (cells) => { for (const [x, y, z] of cells) { set(x, y, z, LV_CRACK); G.crumbly.set(x + ',' + y + ',' + z, [x, y, z]); } };
     for (let q = 0; q < 4; q++) {
       const sx = q === 0 || q === 3 ? -1 : 1, sz = q < 2 ? -1 : 1, tx = 32 + sx * 12, tz = 32 + sz * 12, col = cols[q];
       // the tower: a 3x3 stone-brick pillar with glowstone stripes
@@ -10101,14 +10103,16 @@ const Lava = {
         const x = Math.floor(tx + Math.cos(a) * rad), z = Math.floor(tz + Math.sin(a) * rad), big = i < 9 || R() < 0.3;
         set(x, y, z, col); if (big) { set(x + 1, y, z, col); set(x, y, z + 1, col); set(x + 1, y, z + 1, col); }
         if (i % 7 === 6) set(x, y, z, 21);   // a glowing step now and then
-        W.push([x + (big ? 1 : 0.5), y + 1, z + (big ? 1 : 0.5)]);
+        const wp = [x + (big ? 1 : 0.5), y + 1, z + (big ? 1 : 0.5)]; wp.cells = big ? [[x, y, z], [x + 1, y, z], [x, y, z + 1], [x + 1, y, z + 1]] : [[x, y, z]];
+        if (i >= 2 && i % 7 !== 6 && R() < 0.25) crack(wp.cells);   // about 1 in 4 is cracked and will crumble
+        W.push(wp);
       }
       // the bridge: hops from the roof of the tower up to the crown
       const last = W[W.length - 1]; W.push([tx + 0.5 + sx * -1, 31, tz + 0.5 + sz * -1]);
       const ex = W[W.length - 1];
       for (let k = 1; k <= 5; k++) {
         const f = k / 6.5, x = Math.floor(ex[0] + (32 - ex[0]) * f + (R() - 0.5) * 0.6), z = Math.floor(ex[2] + (32 - ex[2]) * f + (R() - 0.5) * 0.6), y = 30 + k;
-        set(x, y, z, k === 5 ? 10 : col); W.push([x + 0.5, y + 1, z + 0.5]);
+        set(x, y, z, k === 5 ? 10 : col); const wp = [x + 0.5, y + 1, z + 0.5]; wp.cells = [[x, y, z]]; if (k < 5 && R() < 0.25) crack(wp.cells); W.push(wp);
       }
       W.push([32 + sx * 0.8, LV_CROWN + 1, 32 + sz * 0.8]);
       routes.push({ q, tx, tz, col, W, spawn: [startX, LV_FLOOR + 1, startZ] }); void last;
@@ -10121,7 +10125,7 @@ const Lava = {
   },
   // ---------- rounds ----------
   newRound(rd, rs, sd) {
-    G.rd = rd; G.rs = rs; G.sd = sd; G.layer = LV_FLOOR - 2; G.state = 'count'; G.result = null; G.said = {}; G.lastL = -99;
+    G.rd = rd; G.rs = rs; G.sd = sd; G.layer = LV_FLOOR - 2; G.crMine = []; G.state = 'count'; G.result = null; G.said = {}; G.lastL = -99;
     G.routes = this.build(sd);
     const late = (Date.now() - rs) / 1000 > LV_COUNT + LV_LATE;
     const humans = this.humans(), myIdx = Math.max(0, humans.findIndex((h) => h.me)), route = G.routes[myIdx % 4];
@@ -10133,6 +10137,21 @@ const Lava = {
     if (G.host) { const nb = Math.max(0, 4 - humans.length); for (let i = 0; i < nb; i++) { const r = G.routes[(humans.length + i) % 4], B = LV_BOTS[i]; G.bots.push({ ...B, route: r.q, i: 0, x: r.W[0][0] + (i % 2) * 0.6, y: r.W[0][1], z: r.W[0][2], yaw: 0, hop: null, wait: 1 + Math.random(), alive: true, skill: 0.55 + Math.random() * 0.45, t: Math.random() * 5, out: 0 }); } }
     G.played++; store.set('lavaPlayed', G.played);
     banner(`ROUND ${rd}`, 'The floor is LAVA! Climb!', '#ff7a1a', 2200);
+  },
+  // ---------- crumbling platforms ----------
+  crumbleAt(cells, t, mine) {
+    for (const [x, y, z] of cells) { const k = x + ',' + y + ',' + z; if (!G.crumbly.has(k) || G.crumb.has(k)) continue; G.crumb.set(k, { x, y, z, t: t || Date.now(), gone: false }); if (mine) G.crMine.push([x, y, z, t || Date.now()]); }
+  },
+  cellGone(c) { return c.some(([x, y, z]) => { const q = G.crumb.get(x + ',' + y + ',' + z); return q && q.gone; }); },
+  crumbleStep() {
+    const now = Date.now();
+    for (const [k, q] of G.crumb) {
+      const age = (now - q.t) / 1000;
+      if (!q.gone && age >= LV_CRUMBLE) { q.gone = true; if (E.get_block(q.x, q.y, q.z) === LV_CRACK) { E.set_block(q.x, q.y, q.z, 0); worldDirty = true; } blockBurst(q.x, q.y, q.z, 9); sfx('break'); }
+      else if (!q.gone && Math.random() < 0.3 && FX.length < 240) FX.push({ x: q.x + Math.random(), y: q.y + 1, z: q.z + Math.random(), vx: 0, vy: -1, vz: 0, t: 0, life: 0.4, col: [0.6, 0.58, 0.55], s: 0.04 });   // it wobbles and drips dust first
+      if (q.gone && age >= LV_BACK) { if (q.y > G.layer && !E.get_block(q.x, q.y, q.z)) { E.set_block(q.x, q.y, q.z, LV_CRACK); worldDirty = true; } G.crumb.delete(k); }
+    }
+    G.crMine = G.crMine.filter((c) => now - c[3] < 6000);
   },
   elapsed() { return (Date.now() - G.rs) / 1000 - LV_COUNT; },
   level() { return lvLevel(this.elapsed()); },
@@ -10154,7 +10173,7 @@ const Lava = {
   hostPeer() { const h = this.humans()[0]; return h && !h.me ? h : null; },
   presence(force) {
     if (!G.r) return;
-    const p = { n: G.name, c: G.color, jt: G.jt, rd: G.rd, a: G.alive ? 1 : 0, x: +E.player_x().toFixed(2), y: +E.player_y().toFixed(2), z: +E.player_z().toFixed(2), yw: +yaw.toFixed(2), sk: MY_LOOK };
+    const p = { n: G.name, c: G.color, jt: G.jt, rd: G.rd, cr: G.crMine.slice(-24), a: G.alive ? 1 : 0, x: +E.player_x().toFixed(2), y: +E.player_y().toFixed(2), z: +E.player_z().toFixed(2), yw: +yaw.toFixed(2), sk: MY_LOOK };
     if (G.host) { p.rs = G.rs; p.sd = G.sd; p.b = G.bots.map((b) => [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2), +b.yaw.toFixed(2), b.alive ? 1 : 0, LV_BOTS.findIndex((q) => q.name === b.name)]); }
     const j = JSON.stringify(p); if (!force && j === G.lastPres) return; G.lastPres = j;
     G.r.presence(p).catch(() => {});
@@ -10164,6 +10183,7 @@ const Lava = {
     for (const h of this.humans()) {
       if (h.me) continue; const q = h.p; if (![q.x, q.y, q.z].every(Number.isFinite)) continue;
       live.add(h.peer); let o = G.others.get(h.peer);
+      if (q.rd === G.rd && Array.isArray(q.cr)) for (const c of q.cr.slice(-24)) if (Array.isArray(c) && c.every(Number.isFinite) && Date.now() - c[3] < 5000) this.crumbleAt([[c[0] | 0, c[1] | 0, c[2] | 0]], c[3], false);
       if (!o) { o = { x: q.x, y: q.y, z: q.z, yaw: q.yw || 0, t: 0 }; G.others.set(h.peer, o); }
       Object.assign(o, { tx: q.x, ty: q.y, tz: q.z, tyaw: +q.yw || 0, n: h.n, c: /^#[0-9a-f]{6}$/i.test(q.c || '') ? q.c : '#ffffff', a: q.a === 1, rd: q.rd });
       const k = Math.min(1, dt * 12), mv = Math.hypot(o.tx - o.x, o.tz - o.z); if (mv > 6) { o.x = o.tx; o.y = o.ty; o.z = o.tz; }
@@ -10193,15 +10213,18 @@ const Lava = {
       b.hop.t += dt; const k = Math.min(1, b.hop.t / b.hop.dur), [a, c] = [b.hop.from, b.hop.to];
       b.x = a[0] + (c[0] - a[0]) * k; b.z = a[2] + (c[2] - a[2]) * k; b.y = a[1] + (c[1] - a[1]) * k + Math.sin(k * Math.PI) * (b.hop.fall ? 0.4 : 1.1);
       b.yaw = Math.atan2(c[0] - a[0], c[2] - a[2]);
-      if (k >= 1) { b.i = b.hop.ti; b.hop = null; b.wait = b.i >= W.length - 1 ? 99 : (0.15 + Math.random() * 0.9) / b.skill; if (L > b.y - 3.5) b.wait *= 0.35; }
+      if (k >= 1) { b.i = b.hop.ti; b.hop = null; if (W[b.i].cells) this.crumbleAt(W[b.i].cells, Date.now(), true); b.wait = b.i >= W.length - 1 ? 99 : (0.15 + Math.random() * 0.9) / b.skill; if (W[b.i].cells && G.crumbly.has(W[b.i].cells[0].join(','))) b.wait = Math.min(b.wait, 0.3 + Math.random() * 0.7); if (L > b.y - 3.5) b.wait *= 0.35; }
     } else if (G.state === 'run' && b.i < W.length - 1) {
       b.wait -= dt;
       if (b.wait <= 0) {
+        if (W[b.i + 1].cells && this.cellGone(W[b.i + 1].cells)) { b.wait = 0.3; return; }   // the next platform crumbled: wait for it to come back
         const miss = Math.random() < 0.045 * (1.3 - b.skill) && b.i > 2;
         if (miss) { const ti = Math.max(0, b.i - 2 - ((Math.random() * 3) | 0)), to = W[ti]; b.hop = { from: [b.x, b.y, b.z], to: [to[0] + (Math.random() - 0.5) * 0.4, to[1], to[2]], t: 0, dur: 0.7, ti, fall: true }; }
         else b.hop = { from: [b.x, b.y, b.z], to: W[b.i + 1], t: 0, dur: 0.42 + Math.random() * 0.15, ti: b.i + 1 };
       }
-    } else if (b.i >= W.length - 1) {   // on the crown: shuffle about a bit
+    }
+    if (!b.hop && W[b.i].cells && this.cellGone(W[b.i].cells)) { let ti = b.i - 1; while (ti > 0 && W[ti].cells && this.cellGone(W[ti].cells)) ti--; const to = W[Math.max(0, ti)]; b.hop = { from: [b.x, b.y, b.z], to: [to[0], to[1], to[2]], t: 0, dur: 0.6, ti: Math.max(0, ti), fall: true }; }   // the floor crumbled under it!
+    if (b.i >= W.length - 1 && !b.hop) {   // on the crown: shuffle about a bit
       b.yaw += Math.sin(b.t * 0.7) * dt;
     }
     if (b.y < L - 0.2 && G.state === 'run') { b.alive = false; this.melt(b.x, L, b.z); banner(`${b.name.toUpperCase()} MELTED!`, `${this.aliveCount()} left`, '#ff7a1a', 1400); }
@@ -10243,6 +10266,9 @@ const Lava = {
     // embers drifting up off the lava
     const px = E.player_x(), py = E.player_y(), pz = E.player_z();
     if (FX.length < 220 && Math.random() < 0.7) { const a = Math.random() * 6.28, r = 2 + Math.random() * 14; FX.push({ x: px + Math.cos(a) * r, y: L + 0.1, z: pz + Math.sin(a) * r, vx: (Math.random() - 0.5) * 0.4, vy: 1.5 + Math.random() * 2, vz: (Math.random() - 0.5) * 0.4, t: 0, life: 1.2, col: Math.random() < 0.5 ? [1, 0.55, 0.1] : [1, 0.85, 0.35], s: 0.035 }); }
+    // cracked platforms: stand on one and it starts to crumble
+    if (G.alive && G.state === 'run' && E.player_on_ground()) { const fy = Math.floor(py - 0.05), cells = []; for (const ox of [-0.3, 0.3]) for (const oz of [-0.3, 0.3]) cells.push([Math.floor(px + ox), fy, Math.floor(pz + oz)]); this.crumbleAt(cells, Date.now(), true); }
+    this.crumbleStep();
     // you
     if (G.alive && G.state === 'run' && (py < L - 0.25 || ret === -1)) { this.melt(px, L, pz); this.toSpectate(true); this.presence(true); }
     if (G.spect && G.fly) {
