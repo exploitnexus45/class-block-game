@@ -59,3 +59,8 @@ Shared classroom starter: fixed-size world, first-person controls, block buildin
   - **Moves card**: picking a look pops up its special keys (plus Nugget's lobby keys) for 7 seconds, and **H** shows or hides it anytime. Ghost Nugget on/off moved from H to **G**.
   - **New game mode: Floor is Lava** (the fiery gate across from the snow arch). The lava rises faster and faster while you climb the platforms spiralling around your tower, cross the bridge of hops to the golden crown in the middle, and try to be the last one standing. Friends in the game share one round (the player who has been there longest runs the clock and the bots), and bots fill the empty towers. If you melt you become a ghost and can fly around and watch.
   - **Floor is Lava: crumbling platforms**. About 1 in 4 platforms is gray and cracked. Land on one and it crumbles about a second later, then comes back after 4 seconds. Bots hurry off them, wait for them to come back, and sometimes fall. Friends in the same round see the same crumbles.
+  - **Floor is Lava 2.0**:
+    - 3 maps that rotate each round: The Towers, The Volcano (a giant stepped volcano you climb with little steps) and Skyscraper City.
+    - Lava waves: a warning, then the lava surges up for a few seconds and goes back down.
+    - Fireballs: the lava bubbles, then shoots a fireball across the platforms that knocks you back. The schedule comes from the round seed, so everyone sees the same ones.
+    - Smarter bots: they race the real players, wait for fireballs to pass, skip a hop when they can, and trash talk (friendly) in the chat.

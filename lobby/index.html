@@ -10060,6 +10060,7 @@ const LV_BOTS = [
   { name: 'ClimbyCam', shirt: [0.3, 0.5, 0.95], pants: [0.3, 0.3, 0.32], hat: [0.9, 0.9, 0.95] },
   { name: 'HotFeetHal', shirt: [0.7, 0.35, 0.85], pants: [0.2, 0.2, 0.25], hat: [0.95, 0.4, 0.15] },
 ];
+const LV_MAPS = ['towers', 'volcano', 'city'], LV_MAP_NAME = { towers: '🗼 THE TOWERS', volcano: '🌋 THE VOLCANO', city: '🏙️ SKYSCRAPER CITY' };
 const LV_CRACK = 58, LV_CRUMBLE = 0.9, LV_BACK = 4.9;   // cracked platforms: fall 0.9 s after someone lands on them, come back 4 s later
 const LV_COUNT = 5, LV_OVER = 6, LV_FLOOR = 6, LV_CROWN = 36, LV_LATE = 12;   // seconds of countdown / results; floor + crown heights; you can still jump in this many seconds after the start
 const lvRng = (seed) => { let a = seed >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
@@ -10079,47 +10080,80 @@ const Lava = {
   // ---------- the map (the same for everyone in a round: it only depends on the seed) ----------
   build(seed) {
     const R = lvRng(seed), set = (x, y, z, id) => { if (x >= 0 && x < 64 && z >= 0 && z < 64 && y >= 0 && y < 40) E.set_block(x, y, z, id); };
+    const MAP = LV_MAPS[seed % LV_MAPS.length]; G.map = MAP;
     for (let y = 0; y < 40; y++) for (let z = 0; z < 64; z++) for (let x = 0; x < 64; x++) if (E.get_block(x, y, z)) E.set_block(x, y, z, 0);
     for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) {
       const r = Math.hypot(x + 0.5 - 32, z + 0.5 - 32);
       set(x, 1, z, 11);
-      if (r < 27) { set(x, LV_FLOOR, z, r > 25.5 ? 12 : 1); for (let y = 2; y < LV_FLOOR; y++) set(x, y, z, y < 4 ? 3 : 2); }
-      else for (let y = 2; y <= 3; y++) set(x, y, z, LAVA);
+      if (r < 27) {
+        const top = MAP === 'city' ? ((x % 16 === 7 || z % 16 === 7) && (x + z) % 3 ? 29 : 31) : MAP === 'volcano' ? (R() < 0.08 ? 52 : R() < 0.5 ? 51 : 50) : r > 25.5 ? 12 : 1;
+        set(x, LV_FLOOR, z, top); for (let y = 2; y < LV_FLOOR; y++) set(x, y, z, y < 4 ? 3 : 2);
+      } else for (let y = 2; y <= 3; y++) set(x, y, z, LAVA);
     }
     const cols = [24, 27, 26, 28], routes = []; G.crumbly = new Map(); G.crumb = new Map();
     const crack = (cells) => { for (const [x, y, z] of cells) { set(x, y, z, LV_CRACK); G.crumbly.set(x + ',' + y + ',' + z, [x, y, z]); } };
-    for (let q = 0; q < 4; q++) {
-      const sx = q === 0 || q === 3 ? -1 : 1, sz = q < 2 ? -1 : 1, tx = 32 + sx * 12, tz = 32 + sz * 12, col = cols[q];
-      // the tower: a 3x3 stone-brick pillar with glowstone stripes
-      for (let y = LV_FLOOR + 1; y <= 29; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) set(tx + dx, y, tz + dz, y % 6 === 0 && (dx === 0 || dz === 0) ? 21 : (dx + dz + y) % 5 === 0 ? 57 : 8);
-      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) + Math.abs(dz) <= 2) set(tx + dx, 30, tz + dz, col);   // a little roof with a flag
-      for (let y = 31; y <= 33; y++) set(tx, y, tz, 5); set(tx + sx, 33, tz, col); set(tx + sx, 32, tz, col);
-      // the spiral of hops around the tower (2x2 platforms low down, single blocks higher up)
-      const W = [], a0 = Math.atan2(32 - tz, 32 - tx) + Math.PI + (R() - 0.5) * 0.6, dir = R() < 0.5 ? 1 : -1;
-      const startX = tx + Math.cos(a0) * 5.5, startZ = tz + Math.sin(a0) * 5.5;
-      W.push([startX, LV_FLOOR + 1, startZ]);
-      for (let i = 0; i < 23; i++) {
-        const a = a0 + dir * (i + 1) * 0.72, rad = 3.6 + Math.sin(i * 1.7 + seed) * 0.3, y = LV_FLOOR + 1 + i;
-        const x = Math.floor(tx + Math.cos(a) * rad), z = Math.floor(tz + Math.sin(a) * rad), big = i < 9 || R() < 0.3;
-        set(x, y, z, col); if (big) { set(x + 1, y, z, col); set(x, y, z + 1, col); set(x + 1, y, z + 1, col); }
-        if (i % 7 === 6) set(x, y, z, 21);   // a glowing step now and then
-        const wp = [x + (big ? 1 : 0.5), y + 1, z + (big ? 1 : 0.5)]; wp.cells = big ? [[x, y, z], [x + 1, y, z], [x, y, z + 1], [x + 1, y, z + 1]] : [[x, y, z]];
-        if (i >= 2 && i % 7 !== 6 && R() < 0.25) crack(wp.cells);   // about 1 in 4 is cracked and will crumble
-        W.push(wp);
+    // one hop-platform: place it, maybe crack it, and add it to the route
+    const plat = (W, x, y, z, big, col, canCrack) => {
+      set(x, y, z, col); if (big) { set(x + 1, y, z, col); set(x, y, z + 1, col); set(x + 1, y, z + 1, col); }
+      const wp = [x + (big ? 1 : 0.5), y + 1, z + (big ? 1 : 0.5)]; wp.cells = big ? [[x, y, z], [x + 1, y, z], [x, y, z + 1], [x + 1, y, z + 1]] : [[x, y, z]];
+      if (canCrack && R() < 0.25) crack(wp.cells);   // about 1 in 4 is cracked and will crumble
+      W.push(wp); return wp;
+    };
+    if (MAP === 'volcano') {
+      // 🌋 a huge stepped volcano: every ring is a 2-block wall you can't jump, so you need the little steps to climb
+      const rq = (y) => 21 - Math.floor((y - 7) / 2);
+      for (let y = 7; y <= 28; y++) { const rad = rq(y); for (let x = 32 - rad - 1; x <= 32 + rad; x++) for (let z = 32 - rad - 1; z <= 32 + rad; z++) {
+        const d = Math.hypot(x + 0.5 - 32, z + 0.5 - 32); if (d >= rad + 0.5) continue;
+        set(x, y, z, y === 28 ? (d < 8 ? (d < 5 ? 52 : 11) : 51) : d > rad - 0.6 && R() < 0.1 ? 52 : (y % 4 < 2 ? 50 : 51)); } }
+      for (let q = 0; q < 4; q++) {
+        const W = [], col = cols[q], a0 = q * Math.PI / 2 + Math.PI / 4 + (R() - 0.5) * 0.3, ang = (j) => a0 + j * 0.17;
+        const spawn = [32 + Math.cos(a0) * 24, LV_FLOOR + 1, 32 + Math.sin(a0) * 24]; W.push(spawn);
+        // a block whose centre sits inside the ring between radius lo and hi (so it rests on the ring and is not stuck in the wall)
+        const ringCell = (a, lo, hi) => { const mid = (lo + hi) / 2; let best = null; for (const t of [0, -0.25, 0.25, -0.45, 0.45]) { const x = Math.floor(32 + Math.cos(a) * (mid + t)), z = Math.floor(32 + Math.sin(a) * (mid + t)), d = Math.hypot(x + 0.5 - 32, z + 0.5 - 32); if (d > lo && d < hi) return [x, z]; best = best || [x, z]; } return best; };
+        for (let j = 0; j <= 10; j++) {
+          const y = 7 + 2 * j, a = ang(j), lo = rq(y) + 0.5, hi = j === 0 ? lo + 1.6 : rq(y - 1) + 0.5, [x, z] = ringCell(a, lo, hi);
+          plat(W, x, y, z, false, col, j > 0);                                                                                     // the step
+          const a2 = a + 1.4 / lo, rt = rq(y + 2) + 1; W.push([32 + Math.cos(a2) * rt, y + 2, 32 + Math.sin(a2) * rt]);              // up onto the next ring
+        }
+        // from the crater rim, hops spiral in to the crown
+        for (let k = 0; k < 7; k++) { const rad = 9.2 - k * 1.0, a = ang(11) + k * 0.24; plat(W, Math.floor(32 + Math.cos(a) * rad), 29 + k, Math.floor(32 + Math.sin(a) * rad), false, k === 6 ? 10 : col, k > 0 && k < 6); }
+        W.push([32 + Math.sign(Math.cos(a0)) * 0.8, LV_CROWN + 1, 32 + Math.sign(Math.sin(a0)) * 0.8]);
+        routes.push({ q, tx: 32, tz: 32, col, W, spawn });
       }
-      // the bridge: hops from the roof of the tower up to the crown
-      const last = W[W.length - 1]; W.push([tx + 0.5 + sx * -1, 31, tz + 0.5 + sz * -1]);
-      const ex = W[W.length - 1];
-      for (let k = 1; k <= 5; k++) {
-        const f = k / 6.5, x = Math.floor(ex[0] + (32 - ex[0]) * f + (R() - 0.5) * 0.6), z = Math.floor(ex[2] + (32 - ex[2]) * f + (R() - 0.5) * 0.6), y = 30 + k;
-        set(x, y, z, k === 5 ? 10 : col); const wp = [x + 0.5, y + 1, z + 0.5]; wp.cells = [[x, y, z]]; if (k < 5 && R() < 0.25) crack(wp.cells); W.push(wp);
+    } else {
+      // 🗼 towers (or 🏙️ skyscrapers): each corner has a tall pillar with a spiral of hops around it, then a bridge to the crown
+      const city = MAP === 'city', half = city ? 2 : 1, rad0 = city ? 4.7 : 3.6, step = city ? 0.56 : 0.72;
+      for (let q = 0; q < 4; q++) {
+        const sx = q === 0 || q === 3 ? -1 : 1, sz = q < 2 ? -1 : 1, tx = 32 + sx * 12, tz = 32 + sz * 12, col = cols[q];
+        for (let y = LV_FLOOR + 1; y <= 29; y++) for (let dx = -half; dx <= half; dx++) for (let dz = -half; dz <= half; dz++) {
+          const edge = Math.abs(dx) === half || Math.abs(dz) === half, corner = Math.abs(dx) === half && Math.abs(dz) === half;
+          set(tx + dx, y, tz + dz, city ? (corner ? 29 : edge && y % 3 !== 0 ? ((dx * 3 + dz * 5 + y * 7) % 4 ? 21 : 30) : 31) : y % 6 === 0 && (dx === 0 || dz === 0) ? 21 : (dx + dz + y) % 5 === 0 ? 57 : 8);
+        }
+        for (let dx = -half - 1; dx <= half + 1; dx++) for (let dz = -half - 1; dz <= half + 1; dz++) if (Math.abs(dx) + Math.abs(dz) <= half + 1) set(tx + dx, 30, tz + dz, city ? 31 : col);
+        if (city) { for (let y = 31; y <= 35; y++) set(tx, y, tz, 60); set(tx, 36, tz, 23); }   // antenna with a red light
+        else { for (let y = 31; y <= 33; y++) set(tx, y, tz, 5); set(tx + sx, 33, tz, col); set(tx + sx, 32, tz, col); }
+        const W = [], a0 = Math.atan2(32 - tz, 32 - tx) + Math.PI + (R() - 0.5) * 0.6, dir = R() < 0.5 ? 1 : -1;
+        const spawn = [tx + Math.cos(a0) * (rad0 + 2), LV_FLOOR + 1, tz + Math.sin(a0) * (rad0 + 2)]; W.push(spawn);
+        for (let i = 0; i < 23; i++) {
+          const a = a0 + dir * (i + 1) * step, rad = rad0 + Math.sin(i * 1.7 + seed) * 0.3, y = LV_FLOOR + 1 + i, big = i < 9 || R() < 0.3;
+          const wp = plat(W, Math.floor(tx + Math.cos(a) * rad), y, Math.floor(tz + Math.sin(a) * rad), big, i % 7 === 6 ? 21 : city ? 29 : col, i >= 2 && i % 7 !== 6);
+          if (city && !G.crumbly.has(wp.cells[0].join(','))) for (const c of wp.cells) set(c[0], c[1], c[2], col);
+        }
+        W.push([tx + 0.5 - sx * (half + 0.5), 31, tz + 0.5 - sz * (half + 0.5)]);
+        const ex = W[W.length - 1];
+        for (let k = 1; k <= 5; k++) { const f = k / 6.5; plat(W, Math.floor(ex[0] + (32 - ex[0]) * f + (R() - 0.5) * 0.6), 30 + k, Math.floor(ex[2] + (32 - ex[2]) * f + (R() - 0.5) * 0.6), false, k === 5 ? 10 : col, k < 5); }
+        W.push([32 + sx * 0.8, LV_CROWN + 1, 32 + sz * 0.8]);
+        routes.push({ q, tx, tz, col, W, spawn });
       }
-      W.push([32 + sx * 0.8, LV_CROWN + 1, 32 + sz * 0.8]);
-      routes.push({ q, tx, tz, col, W, spawn: [startX, LV_FLOOR + 1, startZ] }); void last;
+      if (city) for (let k = 0; k < 14; k++) {   // little buildings in between (just for looks)
+        const x = 6 + Math.floor(R() * 50), z = 6 + Math.floor(R() * 50), h = 2 + Math.floor(R() * 5), w = 1 + Math.floor(R() * 2);
+        if (Math.hypot(x - 32, z - 32) < 7 || routes.some((r) => Math.hypot(x - r.tx, z - r.tz) < 9) || Math.hypot(x - 32, z - 32) > 24) continue;
+        for (let y = LV_FLOOR + 1; y <= LV_FLOOR + h; y++) for (let dx = -w; dx <= w; dx++) for (let dz = -w; dz <= w; dz++) set(x + dx, y, z + dz, y === LV_FLOOR + h ? 31 : (dx + dz + y) % 3 ? 29 : 21);
+      }
+      else for (let k = 0; k < 18; k++) { const x = 4 + Math.floor(R() * 56), z = 4 + Math.floor(R() * 56); if (Math.hypot(x - 32, z - 32) < 25 && !E.get_block(x, LV_FLOOR + 1, z)) set(x, LV_FLOOR + 1, z, R() < 0.5 ? 12 : 9); }   // rocks on the ground
     }
     for (let dx = -2; dx <= 1; dx++) for (let dz = -2; dz <= 1; dz++) set(32 + dx, LV_CROWN, 32 + dz, 10);   // the golden crown
     for (const [dx, dz] of [[-2, -2], [1, -2], [-2, 1], [1, 1]]) set(32 + dx, LV_CROWN + 1, 32 + dz, 25);
-    for (let k = 0; k < 18; k++) { const x = 4 + Math.floor(R() * 56), z = 4 + Math.floor(R() * 56); if (Math.hypot(x - 32, z - 32) < 25 && !E.get_block(x, LV_FLOOR + 1, z)) { set(x, LV_FLOOR + 1, z, R() < 0.5 ? 12 : 9); } }   // rocks on the ground
     uploadWorld(); worldDirty = false;
     return routes;
   },
@@ -10136,7 +10170,10 @@ const Lava = {
     G.bots = [];
     if (G.host) { const nb = Math.max(0, 4 - humans.length); for (let i = 0; i < nb; i++) { const r = G.routes[(humans.length + i) % 4], B = LV_BOTS[i]; G.bots.push({ ...B, route: r.q, i: 0, x: r.W[0][0] + (i % 2) * 0.6, y: r.W[0][1], z: r.W[0][2], yaw: 0, hop: null, wait: 1 + Math.random(), alive: true, skill: 0.55 + Math.random() * 0.45, t: Math.random() * 5, out: 0 }); } }
     G.played++; store.set('lavaPlayed', G.played);
-    banner(`ROUND ${rd}`, 'The floor is LAVA! Climb!', '#ff7a1a', 2200);
+    { const r = lvRng(sd * 3 + 11); G.waves = []; let t = 20 + r() * 6; while (t < 72) { G.waves.push(t); t += 15 + r() * 7; } }   // lava waves: the same times for everyone in the round
+    G.fbHit = new Set(); G.talkCd = 0; G.talk = G.talk || { id: 0, t: '' }; G.passed = new Set();
+    banner(`ROUND ${rd}: ${LV_MAP_NAME[G.map] || ''}`, 'The floor is LAVA! Climb!', '#ff7a1a', 2600);
+    if (G.host) setTimeout(() => { if (scene === 'lava' && G && G.bots && G.bots[0]) this.botSay(G.bots[(Math.random() * G.bots.length) | 0], 'start'); }, 1800);
   },
   // ---------- crumbling platforms ----------
   crumbleAt(cells, t, mine) {
@@ -10154,7 +10191,32 @@ const Lava = {
     G.crMine = G.crMine.filter((c) => now - c[3] < 6000);
   },
   elapsed() { return (Date.now() - G.rs) / 1000 - LV_COUNT; },
-  level() { return lvLevel(this.elapsed()); },
+  waveAt(s) { let h = 0; for (const w of G.waves || []) { const u = s - w; if (u > 0 && u < 5.5) h = Math.max(h, u < 1.4 ? Math.sin(u / 1.4 * Math.PI / 2) * 1.7 : u < 3 ? 1.7 : 1.7 * (1 - (u - 3) / 2.5)); } return h; },
+  levelAt(s) { return lvLevel(s) + (s > 0 ? this.waveAt(s) : 0); },
+  level() { return this.levelAt(this.elapsed()); },
+  // ---------- 🔥 fireballs: shot up out of the lava at the climbers; the schedule comes from the round seed, so everyone sees the same ones ----------
+  fireball(k) {
+    const r = lvRng(G.sd * 7 + k * 131 + 5), tL = 14 + k * 2.6 + r() * 0.9, D = 1.6, route = G.routes[(r() * 4) | 0], L0 = this.levelAt(tL);
+    if (!route) return null;
+    let i = route.W.findIndex((w) => w[1] > L0 + 1.3); if (i < 0) return null; i = Math.min(route.W.length - 2, i + ((r() * 3) | 0));
+    const T = route.W[i], th = r() * Math.PI * 2, dx = Math.cos(th) * 4.2, dz = Math.sin(th) * 4.2;
+    return { k, tL, D, L0, T: [T[0], T[1] + 1, T[2]], p0: [T[0] + dx, T[2] + dz], p1: [T[0] - dx, T[2] - dz], dir: [-dx / 4.2, -dz / 4.2] };
+  },
+  fbPos(f, s) { const u = (s - f.tL) / f.D; if (u < 0 || u > 1) return null; return [f.p0[0] + (f.p1[0] - f.p0[0]) * u, f.L0 + (f.T[1] - f.L0) * 4 * u * (1 - u), f.p0[1] + (f.p1[1] - f.p0[1]) * u]; },
+  activeFireballs(s) { const out = []; if (s < 14) return out; const k0 = Math.floor((s - 14) / 2.6); for (let k = Math.max(0, k0 - 1); k <= k0 + 1; k++) { const f = this.fireball(k); if (f && s > f.tL - 0.8 && s < f.tL + f.D + 0.2) out.push(f); } return out; },
+  // ---------- 🗣️ friendly trash talk from the bots ----------
+  botSay(b, kind) {
+    if (!b || !G.host || G.talkCd > 0) return;
+    const LINES = { start: ['Race you to the crown! 👑', 'Hope you like it HOT 🔥', 'Last one up is a burnt marshmallow!', 'I was BORN for this.'],
+      pass: ['See ya, slowpoke! 🐢', 'Beep beep! 🚀', 'Coming through!', 'Is that the best you got?'],
+      crown: ['King of the crown! 👑', 'Too easy 😎', 'Nice view up here!'],
+      melt: ['Ouch... toasty 😬', 'RIP 🍞', 'Well, that was spicy.'],
+      hit: ['HEY! Who threw that?!', 'My eyebrows!! 🔥', 'Rude, lava. RUDE.'],
+      fall: ['Whoa whoa WHOA!', 'That platform was a SCAM!', 'I meant to do that.'],
+      win: ['GG! 🏆', 'Floor is lava CHAMPION!', 'Better luck next time 😜'] };
+    const list = LINES[kind]; if (!list) return; const text = list[(Math.random() * list.length) | 0];
+    G.talkCd = 3.5; G.talk = { id: (G.talk.id || 0) + 1, t: `<b style="color:#ff9a3c">${esc(b.name)}:</b> ${esc(text)}` }; say(G.talk.t, 3500);
+  },
   // ---------- multiplayer ----------
   async joinRoom() {
     try { if (!NET.roomNs) await Promise.race([NET.connect(), new Promise((r) => setTimeout(r, 3000))]); if (!NET.roomNs || scene !== 'lava') return;
@@ -10174,7 +10236,7 @@ const Lava = {
   presence(force) {
     if (!G.r) return;
     const p = { n: G.name, c: G.color, jt: G.jt, rd: G.rd, cr: G.crMine.slice(-24), a: G.alive ? 1 : 0, x: +E.player_x().toFixed(2), y: +E.player_y().toFixed(2), z: +E.player_z().toFixed(2), yw: +yaw.toFixed(2), sk: MY_LOOK };
-    if (G.host) { p.rs = G.rs; p.sd = G.sd; p.b = G.bots.map((b) => [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2), +b.yaw.toFixed(2), b.alive ? 1 : 0, LV_BOTS.findIndex((q) => q.name === b.name)]); }
+    if (G.host) { p.bt = G.talk; p.rs = G.rs; p.sd = G.sd; p.b = G.bots.map((b) => [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2), +b.yaw.toFixed(2), b.alive ? 1 : 0, LV_BOTS.findIndex((q) => q.name === b.name)]); }
     const j = JSON.stringify(p); if (!force && j === G.lastPres) return; G.lastPres = j;
     G.r.presence(p).catch(() => {});
   },
@@ -10196,6 +10258,7 @@ const Lava = {
     if (host) {
       const q = host.p;
       if (Number.isFinite(q.rd) && Number.isFinite(q.rs) && Number.isFinite(q.sd) && (q.rd !== G.rd || q.rs !== G.rs)) this.newRound(q.rd, q.rs, q.sd);
+      if (q.bt && Number.isFinite(q.bt.id) && q.bt.id !== G.seenTalk && typeof q.bt.t === 'string') { G.seenTalk = q.bt.id; if (G.seenTalk > 0) say(q.bt.t.replace(/<(?!\/?b\b)[^>]*>/g, ''), 3500); }
       if (Array.isArray(q.b)) {
         G.bots = q.b.slice(0, 4).map((a, i) => { const old = G.bots[i] || {}, B = LV_BOTS[a[5]] || LV_BOTS[i % 4];
           const b = { ...B, x: old.x != null ? old.x : a[0], y: old.y != null ? old.y : a[1], z: old.z != null ? old.z : a[2], yaw: a[3], alive: a[4] === 1, t: (old.t || 0) + dt };
@@ -10213,11 +10276,17 @@ const Lava = {
       b.hop.t += dt; const k = Math.min(1, b.hop.t / b.hop.dur), [a, c] = [b.hop.from, b.hop.to];
       b.x = a[0] + (c[0] - a[0]) * k; b.z = a[2] + (c[2] - a[2]) * k; b.y = a[1] + (c[1] - a[1]) * k + Math.sin(k * Math.PI) * (b.hop.fall ? 0.4 : 1.1);
       b.yaw = Math.atan2(c[0] - a[0], c[2] - a[2]);
-      if (k >= 1) { b.i = b.hop.ti; b.hop = null; if (W[b.i].cells) this.crumbleAt(W[b.i].cells, Date.now(), true); b.wait = b.i >= W.length - 1 ? 99 : (0.15 + Math.random() * 0.9) / b.skill; if (W[b.i].cells && G.crumbly.has(W[b.i].cells[0].join(','))) b.wait = Math.min(b.wait, 0.3 + Math.random() * 0.7); if (L > b.y - 3.5) b.wait *= 0.35; }
+      if (k >= 1) { if (b.hop.fall) this.botSay(b, 'fall'); b.i = b.hop.ti; b.hop = null; if (b.i >= W.length - 1 && !b.crowned) { b.crowned = true; this.botSay(b, 'crown'); } if (W[b.i].cells) this.crumbleAt(W[b.i].cells, Date.now(), true); b.wait = b.i >= W.length - 1 ? 99 : (0.15 + Math.random() * 0.9) / b.skill; if (W[b.i].cells && G.crumbly.has(W[b.i].cells[0].join(','))) b.wait = Math.min(b.wait, 0.3 + Math.random() * 0.7);
+        { let lead = G.alive ? E.player_y() : -99; for (const o of G.others.values()) if (o.a && o.rd === G.rd) lead = Math.max(lead, o.y);   // smart: race the real players
+          if (lead > b.y + 2) b.wait *= 0.55; else if (b.y > lead + 7) b.wait *= 1.25;
+          if (G.alive && b.y > E.player_y() + 1 && !G.passed.has(b.name) && Math.hypot(b.x - E.player_x(), b.z - E.player_z()) < 12) { G.passed.add(b.name); this.botSay(b, 'pass'); } } if (L > b.y - 3.5) b.wait *= 0.35; }
     } else if (G.state === 'run' && b.i < W.length - 1) {
       b.wait -= dt;
       if (b.wait <= 0) {
         if (W[b.i + 1].cells && this.cellGone(W[b.i + 1].cells)) { b.wait = 0.3; return; }   // the next platform crumbled: wait for it to come back
+        { const el = this.elapsed(), nx = W[b.i + 1]; if (this.activeFireballs(el).some((f) => { for (let u = 0; u <= 0.8; u += 0.2) { const p = this.fbPos(f, el + u); if (p && Math.hypot(p[0] - nx[0], p[2] - nx[2]) < 1.6 && Math.abs(p[1] - nx[1] - 0.9) < 2) return true; } return false; })) { b.wait = 0.35; return; } }   // smart: wait for a fireball to pass
+        const cut = W[b.i + 2] && b.skill > 0.8 && Math.random() < 0.35 && Math.hypot(W[b.i + 2][0] - b.x, W[b.i + 2][2] - b.z) < 3.3 && W[b.i + 2][1] - b.y < 1.05 && !(W[b.i + 2].cells && this.cellGone(W[b.i + 2].cells));
+        if (cut) { b.hop = { from: [b.x, b.y, b.z], to: W[b.i + 2], t: 0, dur: 0.5, ti: b.i + 2 }; return; }   // smart: skip a hop when it can
         const miss = Math.random() < 0.045 * (1.3 - b.skill) && b.i > 2;
         if (miss) { const ti = Math.max(0, b.i - 2 - ((Math.random() * 3) | 0)), to = W[ti]; b.hop = { from: [b.x, b.y, b.z], to: [to[0] + (Math.random() - 0.5) * 0.4, to[1], to[2]], t: 0, dur: 0.7, ti, fall: true }; }
         else b.hop = { from: [b.x, b.y, b.z], to: W[b.i + 1], t: 0, dur: 0.42 + Math.random() * 0.15, ti: b.i + 1 };
@@ -10227,7 +10296,7 @@ const Lava = {
     if (b.i >= W.length - 1 && !b.hop) {   // on the crown: shuffle about a bit
       b.yaw += Math.sin(b.t * 0.7) * dt;
     }
-    if (b.y < L - 0.2 && G.state === 'run') { b.alive = false; this.melt(b.x, L, b.z); banner(`${b.name.toUpperCase()} MELTED!`, `${this.aliveCount()} left`, '#ff7a1a', 1400); }
+    if (b.y < L - 0.2 && G.state === 'run') { b.alive = false; this.melt(b.x, L, b.z); banner(`${b.name.toUpperCase()} MELTED!`, `${this.aliveCount()} left`, '#ff7a1a', 1400); const o = G.bots.find((x) => x.alive && x !== b); if (o) setTimeout(() => this.botSay(o, 'melt'), 900); }
   },
   melt(x, y, z) {
     sfx('splash');
@@ -10256,12 +10325,30 @@ const Lava = {
     }
     // pour the lava in, one layer at a time
     const top = Math.min(39, Math.floor(L));
+    if (top < G.layer && G.state === 'run') {   // a wave went back down: take the extra lava away
+      for (let y = G.layer; y > top; y--) for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) if (E.get_block(x, y, z) === LAVA) E.set_block(x, y, z, 0);
+      G.layer = top; worldDirty = true;
+    }
     if (top > G.layer) {
       for (let y = Math.max(2, G.layer + 1); y <= top; y++) for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) if (!E.get_block(x, y, z)) E.set_block(x, y, z, LAVA);
       G.layer = top; worldDirty = true;
       if (top >= LV_FLOOR + 1 && !G.said.floor) { G.said.floor = 1; banner('THE FLOOR IS LAVA!', 'Get up the platforms!', '#ff5a1a', 1800); }
       if (top >= 20 && !G.said.half) { G.said.half = 1; banner('HALFWAY UP!', 'The lava is speeding up...', '#ff9a3c', 1600); }
       if (top >= 30 && !G.said.top) { G.said.top = 1; banner('TO THE CROWN!', 'Cross the bridge to the middle!', '#ffd36b', 1800); }
+    }
+    G.talkCd = Math.max(0, (G.talkCd || 0) - dt);
+    if (G.state === 'run') {
+      for (const w of G.waves || []) { const k = 'w' + w; if (el > w - 2.5 && el < w && !G.said[k]) { G.said[k] = 1; banner('🌊 LAVA WAVE!', 'Get higher, quick!', '#ff5a1a', 1800); sfx('wave'); } }
+      const pp = [E.player_x(), E.player_y() + 0.9, E.player_z()];
+      for (const f of this.activeFireballs(el)) {
+        const pos = this.fbPos(f, el), key = 'fb' + f.k;
+        if (!pos) { if (el < f.tL && FX.length < 250 && Math.random() < 0.5) FX.push({ x: f.p0[0] + (Math.random() - 0.5), y: f.L0 + 0.2, z: f.p0[1] + (Math.random() - 0.5), vx: 0, vy: 1.5, vz: 0, t: 0, life: 0.4, col: [1, 0.5, 0.1], s: 0.05 }); continue; }   // the lava bubbles where it's about to shoot
+        if (!G.said[key]) { G.said[key] = 1; sfxAt('fireball', pos[0], pos[1], pos[2]); }
+        if (FX.length < 270) FX.push({ x: pos[0], y: pos[1], z: pos[2], vx: (Math.random() - 0.5) * 0.6, vy: 0.4, vz: (Math.random() - 0.5) * 0.6, t: 0, life: 0.45, col: Math.random() < 0.5 ? [1, 0.6, 0.1] : [1, 0.25, 0.05], s: 0.07 });
+        if (G.alive && !G.fbHit.has(key) && Math.hypot(pos[0] - pp[0], pos[1] - pp[1], pos[2] - pp[2]) < 0.95) { G.fbHit.add(key); E.player_push(f.dir[0] * 9, 5, f.dir[1] * 9); sfx('hurt'); say('<b style="color:#ff5a1a">🔥 FIREBALL!</b> Watch out for the bubbling lava!', 2200); }
+        if (G.host) for (const b of G.bots) { const bk = key + b.name; if (!b.alive || G.fbHit.has(bk) || b.route == null) continue;
+          if (Math.hypot(pos[0] - b.x, pos[1] - (b.y + 0.9), pos[2] - b.z) < 0.95) { G.fbHit.add(bk); const W = G.routes[b.route].W, ti = Math.max(0, b.i - 2), to = W[ti]; b.hop = { from: [b.x, b.y, b.z], to: [to[0], to[1], to[2]], t: 0, dur: 0.7, ti, fall: true }; this.botSay(b, 'hit'); } }
+      }
     }
     // embers drifting up off the lava
     const px = E.player_x(), py = E.player_y(), pz = E.player_z();
@@ -10293,6 +10380,7 @@ const Lava = {
         if (meWon) { G.wins++; store.set('lavaWins', G.wins); earn(alive.length === 1 ? 10 : 6, 'Floor is Lava win'); fireworks(5); } else if (!G.joinedLate) earn(1, 'Floor is Lava');
         banner(who, alive.length > 1 ? alive.map((p) => p.n).join(' · ') : 'Next round in a few seconds…', meWon ? '#ffd36b' : '#ff9a3c', 3800);
         G.result = who;
+        const bw = alive.length === 1 && G.bots.find((b) => b.alive && b.name === alive[0].n); if (bw) setTimeout(() => this.botSay(bw, 'win'), 1200);
       }
     } else if (G.state === 'over') {
       G.overT -= dt;
@@ -10312,6 +10400,8 @@ const Lava = {
   },
   draw(V, I) {
     for (const b of G.bots) if (b.alive) this.drawPerson(V, I, b, b);
+    if (G.state === 'run') { const el = this.elapsed(), tt = performance.now() / 1000; for (const f of this.activeFireballs(el)) { const p = this.fbPos(f, el); if (!p) continue;
+      pushBox(V, I, p, [0, 0, 0], [0.34, 0.34, 0.34], [1, 0.35, 0.05], tt * 5, 3); pushBox(V, I, p, [0, 0, 0], [0.26, 0.26, 0.26], [1, 0.75, 0.2], tt * -7 + 0.7, 3); pushBox(V, I, p, [0, 0, 0], [0.16, 0.16, 0.16], [1, 1, 0.8], 0, 3); } }
     const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
     for (const o of G.others.values()) if (o.a && o.rd === G.rd) { const c = hex(o.c); this.drawPerson(V, I, o, { shirt: c, pants: [0.2, 0.22, 0.4], hat: c.map((v) => v * 0.6) }); }
     // a shimmering heat glow on top of the lava
@@ -10322,7 +10412,7 @@ const Lava = {
     const L = this.level(), list = this.aliveList(), st = (a) => a ? '<span style="color:#6fbf4a">alive</span>' : '<span style="color:#ff5a1a">melted</span>';
     const head = G.state === 'count' ? 'Get ready… ' + Math.max(0, Math.ceil(-this.elapsed())) : G.state === 'over' ? (G.result || 'Round over') : fmtTime(Math.max(0, this.elapsed()));
     const online = G.others.size ? `${G.others.size + 1} players online` : 'just you + bots';
-    return `<h2>FLOOR IS LAVA · ROUND ${G.rd}</h2><div class="big">${head}</div>${row('Lava height', Math.max(0, L - LV_FLOOR).toFixed(1) + ' / ' + (LV_CROWN - LV_FLOOR))}${row('Players', online)}<hr>${list.map((p) => row(p.n + (p.bot ? ' 🤖' : ''), st(p.a))).join('')}<hr>${row('Wins', `${G.wins} of ${G.played}`)}${G.spect ? row('Ghost', 'WASD · Space / Shift') : ''}`;
+    return `<h2>FLOOR IS LAVA · ROUND ${G.rd}</h2><div class="big">${head}</div>${row('Map', LV_MAP_NAME[G.map] || '')}${row('Lava height', Math.max(0, L - LV_FLOOR).toFixed(1) + ' / ' + (LV_CROWN - LV_FLOOR))}${row('Players', online)}<hr>${list.map((p) => row(p.n + (p.bot ? ' 🤖' : ''), st(p.a))).join('')}<hr>${row('Wins', `${G.wins} of ${G.played}`)}${G.spect ? row('Ghost', 'WASD · Space / Shift') : ''}`;
   },
 };
 // ---------- 2-PLAYER NUGGET RACE (split screen, one keyboard) ----------
