@@ -10062,6 +10062,9 @@ const LV_BOTS = [
 ];
 const LV_MAPS = ['towers', 'volcano', 'city'], LV_MAP_NAME = { towers: '🗼 THE TOWERS', volcano: '🌋 THE VOLCANO', city: '🏙️ SKYSCRAPER CITY' };
 const LV_CRACK = 58, LV_CRUMBLE = 0.9, LV_BACK = 4.9;   // cracked platforms: fall 0.9 s after someone lands on them, come back 4 s later
+const LV_GP = [   // 👻 ghost powers: melted players (and melted bots) can still change who wins
+  { n: 'Fireball', e: '🔥', cd: 6 }, { n: 'Gust', e: '💨', cd: 8 }, { n: 'Crumble', e: '💥', cd: 7 }, { n: 'Block', e: '🧱', cd: 5 }];
+const LV_GBLOCK = 28, LV_GBLOCK_T = 6000;
 const LV_COUNT = 5, LV_OVER = 6, LV_FLOOR = 6, LV_CROWN = 36, LV_LATE = 12;   // seconds of countdown / results; floor + crown heights; you can still jump in this many seconds after the start
 const lvRng = (seed) => { let a = seed >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 // how high the lava is, s seconds after GO (slow at first, faster and faster; reaches the crown after about 80 seconds)
@@ -10071,7 +10074,7 @@ const Lava = {
   init() {
     G = { state: 'count', rd: 0, rs: Date.now(), sd: (Math.random() * 1e9) | 0, layer: 0, bots: [], routes: [], alive: true, spect: false, fly: null, embers: [],
       jt: Date.now(), name: cleanName(store.get('smpName')) || 'Player' + ((Math.random() * 900 + 100) | 0), color: store.get('smpColor') || SMP_COLORS[(Math.random() * SMP_COLORS.length) | 0],
-      wins: store.get('lavaWins') || 0, played: store.get('lavaPlayed') || 0, r: null, host: true, presT: 0, others: new Map(), said: {}, result: null, lastL: -99, joinedLate: false };
+      wins: store.get('lavaWins') || 0, played: store.get('lavaPlayed') || 0, gpLast: new Map(), gpId: 0, r: null, host: true, presT: 0, others: new Map(), said: {}, result: null, lastL: -99, joinedLate: false };
     setHotbar([]);
     this.newRound(1, Date.now(), G.sd);
     say('<b style="color:#ff7a1a">FLOOR IS LAVA!</b> The lava rises and rises. Jump up the platforms around your tower, cross to the <b>golden crown</b> in the middle, and be the last one standing!', 14000);
@@ -10090,13 +10093,14 @@ const Lava = {
         set(x, LV_FLOOR, z, top); for (let y = 2; y < LV_FLOOR; y++) set(x, y, z, y < 4 ? 3 : 2);
       } else for (let y = 2; y <= 3; y++) set(x, y, z, LAVA);
     }
-    const cols = [24, 27, 26, 28], routes = []; G.crumbly = new Map(); G.crumb = new Map();
+    const cols = [24, 27, 26, 28], routes = []; G.crumbly = new Map(); G.crumb = new Map(); G.platOf = new Map(); G.origId = new Map();
     const crack = (cells) => { for (const [x, y, z] of cells) { set(x, y, z, LV_CRACK); G.crumbly.set(x + ',' + y + ',' + z, [x, y, z]); } };
     // one hop-platform: place it, maybe crack it, and add it to the route
     const plat = (W, x, y, z, big, col, canCrack) => {
       set(x, y, z, col); if (big) { set(x + 1, y, z, col); set(x, y, z + 1, col); set(x + 1, y, z + 1, col); }
       const wp = [x + (big ? 1 : 0.5), y + 1, z + (big ? 1 : 0.5)]; wp.cells = big ? [[x, y, z], [x + 1, y, z], [x, y, z + 1], [x + 1, y, z + 1]] : [[x, y, z]];
       if (canCrack && R() < 0.25) crack(wp.cells);   // about 1 in 4 is cracked and will crumble
+      for (const c of wp.cells) G.platOf.set(c.join(','), wp.cells);
       W.push(wp); return wp;
     };
     if (MAP === 'volcano') {
@@ -10171,7 +10175,7 @@ const Lava = {
     if (G.host) { const nb = Math.max(0, 4 - humans.length); for (let i = 0; i < nb; i++) { const r = G.routes[(humans.length + i) % 4], B = LV_BOTS[i]; G.bots.push({ ...B, route: r.q, i: 0, x: r.W[0][0] + (i % 2) * 0.6, y: r.W[0][1], z: r.W[0][2], yaw: 0, hop: null, wait: 1 + Math.random(), alive: true, skill: 0.55 + Math.random() * 0.45, t: Math.random() * 5, out: 0 }); } }
     G.played++; store.set('lavaPlayed', G.played);
     { const r = lvRng(sd * 3 + 11); G.waves = []; let t = 20 + r() * 6; while (t < 72) { G.waves.push(t); t += 15 + r() * 7; } }   // lava waves: the same times for everyone in the round
-    G.fbHit = new Set(); G.talkCd = 0; G.talk = G.talk || { id: 0, t: '' }; G.passed = new Set();
+    G.fbHit = new Set(); G.gp = { cd: [0, 0, 0, 0], mine: [], sel: (G.gp && G.gp.sel) || 0 }; G.gfb = []; G.gusts = []; G.gBlocks = new Map(); G.talkCd = 0; G.talk = G.talk || { id: 0, t: '' }; G.passed = new Set();
     banner(`ROUND ${rd}: ${LV_MAP_NAME[G.map] || ''}`, 'The floor is LAVA! Climb!', '#ff7a1a', 2600);
     if (G.host) setTimeout(() => { if (scene === 'lava' && G && G.bots && G.bots[0]) this.botSay(G.bots[(Math.random() * G.bots.length) | 0], 'start'); }, 1800);
   },
@@ -10186,7 +10190,7 @@ const Lava = {
       const age = (now - q.t) / 1000;
       if (!q.gone && age >= LV_CRUMBLE) { q.gone = true; if (E.get_block(q.x, q.y, q.z) === LV_CRACK) { E.set_block(q.x, q.y, q.z, 0); worldDirty = true; } blockBurst(q.x, q.y, q.z, 9); sfx('break'); }
       else if (!q.gone && Math.random() < 0.3 && FX.length < 240) FX.push({ x: q.x + Math.random(), y: q.y + 1, z: q.z + Math.random(), vx: 0, vy: -1, vz: 0, t: 0, life: 0.4, col: [0.6, 0.58, 0.55], s: 0.04 });   // it wobbles and drips dust first
-      if (q.gone && age >= LV_BACK) { if (q.y > G.layer && !E.get_block(q.x, q.y, q.z)) { E.set_block(q.x, q.y, q.z, LV_CRACK); worldDirty = true; } G.crumb.delete(k); }
+      if (q.gone && age >= LV_BACK) { const oid = G.origId.get(k); if (q.y > G.layer && !E.get_block(q.x, q.y, q.z)) { E.set_block(q.x, q.y, q.z, oid || LV_CRACK); worldDirty = true; } G.crumb.delete(k); if (oid) { G.origId.delete(k); G.crumbly.delete(k); } }
     }
     G.crMine = G.crMine.filter((c) => now - c[3] < 6000);
   },
@@ -10213,7 +10217,9 @@ const Lava = {
       melt: ['Ouch... toasty 😬', 'RIP 🍞', 'Well, that was spicy.'],
       hit: ['HEY! Who threw that?!', 'My eyebrows!! 🔥', 'Rude, lava. RUDE.'],
       fall: ['Whoa whoa WHOA!', 'That platform was a SCAM!', 'I meant to do that.'],
-      win: ['GG! 🏆', 'Floor is lava CHAMPION!', 'Better luck next time 😜'] };
+      win: ['GG! 🏆', 'Floor is lava CHAMPION!', 'Better luck next time 😜'],
+      ghosthit: ['A GHOST?! No fair!', 'Who you gonna call?! 👻', 'Spooky AND rude!', 'I\'ll haunt you back!'],
+      ghost: ['Boooo! 👻', 'Ghost mode: ACTIVATED 👻', 'Revenge time!', 'You can\'t escape a ghost 😈', 'Watch your step... 👻'] };
     const list = LINES[kind]; if (!list) return; const text = list[(Math.random() * list.length) | 0];
     G.talkCd = 3.5; G.talk = { id: (G.talk.id || 0) + 1, t: `<b style="color:#ff9a3c">${esc(b.name)}:</b> ${esc(text)}` }; say(G.talk.t, 3500);
   },
@@ -10225,7 +10231,7 @@ const Lava = {
       this.presence(true);
     } catch (e) { G.r = null; }
   },
-  cleanup() { if (G && G.r) { try { G.unsub && G.unsub(); } catch (e) {} G.r.leave().catch(() => {}); G.r = null; } },
+  cleanup() { const gh = $('lvghost'); if (gh) gh.remove(); if (G && G.r) { try { G.unsub && G.unsub(); } catch (e) {} G.r.leave().catch(() => {}); G.r = null; } },
   peers() { if (!G.r) return []; try { return G.r.peers().filter((p) => p.presence && Number.isFinite(p.presence.jt)); } catch (e) { return []; } },
   humans() {
     const list = [{ me: true, jt: G.jt, peer: 'me', n: G.name }];
@@ -10235,8 +10241,8 @@ const Lava = {
   hostPeer() { const h = this.humans()[0]; return h && !h.me ? h : null; },
   presence(force) {
     if (!G.r) return;
-    const p = { n: G.name, c: G.color, jt: G.jt, rd: G.rd, cr: G.crMine.slice(-24), a: G.alive ? 1 : 0, x: +E.player_x().toFixed(2), y: +E.player_y().toFixed(2), z: +E.player_z().toFixed(2), yw: +yaw.toFixed(2), sk: MY_LOOK };
-    if (G.host) { p.bt = G.talk; p.rs = G.rs; p.sd = G.sd; p.b = G.bots.map((b) => [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2), +b.yaw.toFixed(2), b.alive ? 1 : 0, LV_BOTS.findIndex((q) => q.name === b.name)]); }
+    const p = { n: G.name, c: G.color, jt: G.jt, rd: G.rd, cr: G.crMine.slice(-24), gp: (G.gp ? G.gp.mine : []).map((a) => [a.id, a.k, ...a.p.map((v) => +v.toFixed(2)), ...a.d.map((v) => +v.toFixed(3)), a.bot || 0]), a: G.alive ? 1 : 0, x: +E.player_x().toFixed(2), y: +E.player_y().toFixed(2), z: +E.player_z().toFixed(2), yw: +yaw.toFixed(2), sk: MY_LOOK };
+    if (G.host) { p.bt = G.talk; p.rs = G.rs; p.sd = G.sd; p.b = G.bots.map((b) => [+(b.alive || b.gx == null ? b.x : b.gx).toFixed(2), +(b.alive || b.gx == null ? b.y : b.gy).toFixed(2), +(b.alive || b.gx == null ? b.z : b.gz).toFixed(2), +b.yaw.toFixed(2), b.alive ? 1 : 0, LV_BOTS.findIndex((q) => q.name === b.name)]); }
     const j = JSON.stringify(p); if (!force && j === G.lastPres) return; G.lastPres = j;
     G.r.presence(p).catch(() => {});
   },
@@ -10246,6 +10252,7 @@ const Lava = {
       if (h.me) continue; const q = h.p; if (![q.x, q.y, q.z].every(Number.isFinite)) continue;
       live.add(h.peer); let o = G.others.get(h.peer);
       if (q.rd === G.rd && Array.isArray(q.cr)) for (const c of q.cr.slice(-24)) if (Array.isArray(c) && c.every(Number.isFinite) && Date.now() - c[3] < 5000) this.crumbleAt([[c[0] | 0, c[1] | 0, c[2] | 0]], c[3], false);
+      if (Array.isArray(q.gp)) this.ghostRecv(h.peer, h.n, q.gp, q.rd === G.rd);
       if (!o) { o = { x: q.x, y: q.y, z: q.z, yaw: q.yw || 0, t: 0 }; G.others.set(h.peer, o); }
       Object.assign(o, { tx: q.x, ty: q.y, tz: q.z, tyaw: +q.yw || 0, n: h.n, c: /^#[0-9a-f]{6}$/i.test(q.c || '') ? q.c : '#ffffff', a: q.a === 1, rd: q.rd });
       const k = Math.min(1, dt * 12), mv = Math.hypot(o.tx - o.x, o.tz - o.z); if (mv > 6) { o.x = o.tx; o.y = o.ty; o.z = o.tz; }
@@ -10313,7 +10320,7 @@ const Lava = {
   toSpectate(died) {
     G.alive = false; G.spect = true;
     G.fly = { x: 32.5, y: Math.max(this.level() + 9, 24), z: 6.5 }; E.set_player(G.fly.x, G.fly.y, G.fly.z); yaw = 0; pitch = -0.45;
-    if (died) { banner('YOU MELTED!', 'Now you are a ghost: fly with WASD, Space up, Shift down', '#ff7a1a', 3000); sfx('hurt'); }
+    if (died) { banner('YOU MELTED!', 'Now you are a GHOST 👻 Use your ghost powers: 1 🔥  2 💨  3 💥  4 🧱', '#ff7a1a', 3200); sfx('hurt'); say('<b style="color:#b9c8ff">👻 GHOST POWERS!</b> Aim and press <b>1</b> Fireball, <b>2</b> Gust, <b>3</b> Crumble a platform, <b>4</b> Ghost Block (or click the buttons). Knock the others into the lava... or help your friend!', 12000); }
   },
   update(dt, ret) {
     G.presT -= dt; if (G.presT <= 0) { G.presT = 0.1; this.syncPeers(0.1); this.presence(); }
@@ -10369,6 +10376,7 @@ const Lava = {
     const now = performance.now(), rdt = Math.min(0.5, G.lastNow ? (now - G.lastNow) / 1000 : dt); G.lastNow = now;   // bots run on the real clock, like the lava
     if (G.host) for (const b of G.bots) this.botStep(b, rdt, L);
     else for (const b of G.bots) if (b.alive === false && !b.saidOut) { b.saidOut = true; this.melt(b.x, L, b.z); }
+    this.ghostStep(dt, rdt, L);
     // the round ends when one (or nobody) is left, or the lava swallows the crown
     if (G.state === 'run') {
       const list = this.aliveList(), alive = list.filter((p) => p.a), total = list.length;
@@ -10387,10 +10395,134 @@ const Lava = {
       if (G.overT <= 0 && G.host) { G.overT = 99; this.newRound(G.rd + 1, Date.now(), (Math.random() * 1e9) | 0); this.presence(true); }
     }
   },
+  // ---------- 👻 ghost powers ----------
+  ghostUse(i) {
+    if (!G || !G.spect || G.state !== 'run' || !G.gp) return;
+    const P = LV_GP[i]; if (!P) return; G.gp.sel = i;
+    if (G.gp.cd[i] > 0) { say(`${P.e} ${P.n} is recharging… ${Math.ceil(G.gp.cd[i])}s`, 1200); return; }
+    const a = this.ghostAim(i); if (!a) { say(i === 2 ? '💥 Aim at a platform to crumble it!' : '🧱 No room there!', 1400); return; }
+    G.gp.cd[i] = P.cd; this.ghostAct(i, a.p, a.d, 0);
+  },
+  ghostAct(k, p, d, bot) {
+    const act = { id: ++G.gpId, k, p, d: d || [0, 0, 0], bot, t: Date.now() };
+    G.gp.mine.push(act); G.gp.mine = G.gp.mine.filter((a) => Date.now() - a.t < 4000).slice(-8);
+    this.ghostApply(act, bot ? (G.bots.find((b) => LV_BOTS.findIndex((q) => q.name === b.name) === bot - 1) || {}).name : G.name); this.presence(true);
+  },
+  ghostAim(i) {
+    const e = curEye, d = curDir;
+    if (i === 0) return { p: [e[0] + d[0], e[1] + d[1], e[2] + d[2]], d: d.slice() };
+    if (i === 1) { const h = rayAny(35); return { p: h ? [h.x + 0.5, h.y + 1, h.z + 0.5] : [e[0] + d[0] * 12, e[1] + d[1] * 12, e[2] + d[2] * 12] }; }
+    if (i === 2) { const h = rayAny(45); if (!h || !G.platOf.has(h.x + ',' + h.y + ',' + h.z) || h.y <= G.layer) return null; return { p: [h.x, h.y, h.z] }; }
+    const h = rayAny(25), c = h && h.prev ? h.prev : [Math.floor(e[0] + d[0] * 5), Math.floor(e[1] + d[1] * 5), Math.floor(e[2] + d[2] * 5)];
+    if (c[1] <= G.layer || c[1] >= 39 || E.get_block(c[0], c[1], c[2])) return null; return { p: c };
+  },
+  ghostRecv(peer, n, list, sameRound) {
+    const last = G.gpLast.get(peer); let mx = last == null ? -1 : last;
+    for (const a of list) {
+      if (!Array.isArray(a) || a.length < 9 || !a.slice(0, 9).every(Number.isFinite)) continue;
+      const id = a[0]; if (last == null || id <= last) { mx = Math.max(mx, id); continue; } mx = Math.max(mx, id);
+      if (!sameRound || !LV_GP[a[1] | 0]) continue;
+      const bi = a[9] | 0, by = bi > 0 && LV_BOTS[bi - 1] ? LV_BOTS[bi - 1].name : n;
+      this.ghostApply({ id, k: a[1] | 0, p: [a[2], a[3], a[4]].map((v) => Math.max(-20, Math.min(84, v))), d: [a[5], a[6], a[7]] }, by);
+    }
+    G.gpLast.set(peer, mx);
+  },
+  ghostApply(act, by) {
+    const [x, y, z] = act.p; by = by || 'A ghost';
+    if (act.k === 0) { const l = Math.hypot(...act.d) || 1; G.gfb.push({ x, y, z, d: act.d.map((v) => v / l), t: 0, by, hit: new Set() }); sfxAt('fireball', x, y, z); }
+    else if (act.k === 1) { G.gusts.push({ x, y, z, t: 0, by, done: false }); sfxAt('wave', x, y, z); }
+    else if (act.k === 2) {
+      const cells = G.platOf.get((x | 0) + ',' + (y | 0) + ',' + (z | 0)); if (!cells) return;
+      for (const [cx, cy, cz] of cells) { const k = cx + ',' + cy + ',' + cz, id = E.get_block(cx, cy, cz); if (!G.crumbly.has(k) && id && id !== LAVA) { G.origId.set(k, id); G.crumbly.set(k, [cx, cy, cz]); E.set_block(cx, cy, cz, LV_CRACK); worldDirty = true; } }
+      this.crumbleAt(cells, Date.now(), false); sfxAt('break', x, y, z);
+      for (let k = 0; k < 14 && FX.length < 270; k++) FX.push({ x: x + Math.random(), y: y + 1.1, z: z + Math.random(), vx: 0, vy: 1 + Math.random(), vz: 0, t: 0, life: 0.7, col: [0.7, 0.8, 1], s: 0.05 });
+    } else if (act.k === 3) {
+      const bx = Math.floor(x), by2 = Math.floor(y), bz = Math.floor(z), px = E.player_x(), py = E.player_y(), pz = E.player_z();
+      if (E.get_block(bx, by2, bz) || by2 <= G.layer) return;
+      if (G.alive && Math.floor(px) === bx && Math.floor(pz) === bz && by2 >= Math.floor(py) && by2 <= Math.floor(py + 1.7)) return;   // never trap someone inside a block
+      E.set_block(bx, by2, bz, LV_GBLOCK); worldDirty = true; G.gBlocks.set(bx + ',' + by2 + ',' + bz, { x: bx, y: by2, z: bz, t: Date.now() }); sfxAt('click', x, y, z);
+    }
+  },
+  botKnock(b, by) {
+    if (!G.host || !b.alive || b.route == null) return;
+    const W = G.routes[b.route].W, ti = Math.max(0, b.i - 2), to = W[ti]; b.hop = { from: [b.x, b.y, b.z], to: [to[0], to[1], to[2]], t: 0, dur: 0.7, ti, fall: true }; this.botSay(b, 'ghosthit');
+  },
+  ghostTargets() {
+    const out = [];
+    if (G.alive && !G.joinedLate) out.push({ n: G.name, x: E.player_x(), y: E.player_y(), z: E.player_z() });
+    for (const o of G.others.values()) if (o.a && o.rd === G.rd) out.push({ n: o.n, x: o.x, y: o.y, z: o.z });
+    for (const b of G.bots) if (b.alive) out.push({ n: b.name, x: b.x, y: b.y, z: b.z, bot: b });
+    return out;
+  },
+  ghostStep(dt, rdt, L) {
+    if (!G.gp) return;
+    for (let i = 0; i < 4; i++) G.gp.cd[i] = Math.max(0, G.gp.cd[i] - dt);
+    const px = E.player_x(), py = E.player_y() + 0.9, pz = E.player_z(), now = Date.now();
+    // 🔥 ghost fireballs fly straight and knock back whoever they hit
+    for (const f of G.gfb) {
+      f.t += rdt; const st = 18 * rdt; f.x += f.d[0] * st; f.y += f.d[1] * st; f.z += f.d[2] * st;
+      if (FX.length < 270) FX.push({ x: f.x, y: f.y, z: f.z, vx: (Math.random() - 0.5) * 0.5, vy: 0.3, vz: (Math.random() - 0.5) * 0.5, t: 0, life: 0.4, col: Math.random() < 0.5 ? [0.6, 0.4, 1] : [0.8, 0.9, 1], s: 0.06 });
+      if (G.alive && G.state === 'run' && !f.hit.has('me') && Math.hypot(f.x - px, f.y - py, f.z - pz) < 1.15) { f.hit.add('me'); f.dead = true; E.player_push(f.d[0] * 11, 6, f.d[2] * 11); sfx('hurt'); say(`<b style="color:#b9c8ff">👻 ${esc(f.by)}'s ghost fireball got you!</b>`, 2200); }
+      if (G.host) for (const b of G.bots) if (b.alive && !f.hit.has(b.name) && b.name !== f.by && Math.hypot(f.x - b.x, f.y - (b.y + 0.9), f.z - b.z) < 1.15) { f.hit.add(b.name); f.dead = true; this.botKnock(b, f.by); }
+      if (f.t > 2.4 || (E.solid_at(f.x, f.y, f.z) && E.get_block(Math.floor(f.x), Math.floor(f.y), Math.floor(f.z)) !== LAVA)) f.dead = true;
+      if (f.dead) for (let k = 0; k < 12 && FX.length < 280; k++) FX.push({ x: f.x, y: f.y, z: f.z, vx: (Math.random() - 0.5) * 6, vy: Math.random() * 4, vz: (Math.random() - 0.5) * 6, t: 0, life: 0.5, col: [0.7, 0.6, 1], s: 0.06 });
+    }
+    G.gfb = G.gfb.filter((f) => !f.dead);
+    // 💨 gusts: a swirl shows where it'll hit, then half a second later it blows everyone near it away
+    for (const g of G.gusts) {
+      g.t += rdt;
+      if (!g.done && g.t >= 0.5) {
+        g.done = true;
+        const blow = (x, y, z) => { const dx = x - g.x, dz = z - g.z, dd = Math.hypot(dx, dz); if (dd > 3.8 || Math.abs(y - g.y) > 3.5) return null; return dd < 0.2 ? [1, 0] : [dx / dd, dz / dd]; };
+        const m = G.alive && G.state === 'run' && blow(px, py - 0.9, pz); if (m) { E.player_push(m[0] * 10, 6.5, m[1] * 10); sfx('hurt'); say(`<b style="color:#b9c8ff">💨 ${esc(g.by)}'s ghost gust blew you away!</b>`, 2200); }
+        if (G.host) for (const b of G.bots) if (b.alive && b.name !== g.by && blow(b.x, b.y, b.z)) this.botKnock(b, g.by);
+        for (let k = 0; k < 20 && FX.length < 280; k++) { const a = k / 20 * 6.283; FX.push({ x: g.x, y: g.y + 0.3, z: g.z, vx: Math.cos(a) * 8, vy: 1, vz: Math.sin(a) * 8, t: 0, life: 0.5, col: [0.92, 0.96, 1], s: 0.06 }); }
+      }
+    }
+    G.gusts = G.gusts.filter((g) => g.t < 0.9);
+    // 🧱 ghost blocks fade away after a few seconds
+    for (const [k, q] of G.gBlocks) if (now - q.t > LV_GBLOCK_T) { if (E.get_block(q.x, q.y, q.z) === LV_GBLOCK) { E.set_block(q.x, q.y, q.z, q.y <= G.layer ? LAVA : 0); worldDirty = true; blockBurst(q.x, q.y, q.z, LV_GBLOCK); } G.gBlocks.delete(k); }
+    // 👻 melted bots come back as ghosts and mess with whoever is winning (the host runs them)
+    if (G.host && G.state === 'run') for (const b of G.bots) {
+      if (b.alive || b.route == null) continue;
+      if (b.gx == null) { b.gx = b.x; b.gy = L + 3; b.gz = b.z; b.gcd = 4 + Math.random() * 3; b.gsaid = false; }
+      const T = this.ghostTargets().filter((t) => t.n !== b.name); if (!T.length) continue;
+      let tg = T.find((t) => t.n === b.gtg); if (!tg || Math.random() < rdt * 0.08) { const top = T.reduce((m, t) => t.y > m.y ? t : m, T[0]); tg = Math.random() < 0.6 ? top : T[(Math.random() * T.length) | 0]; b.gtg = tg.n; }
+      const ga = b.t * 0.6 + b.skill * 9, gx = tg.x + Math.cos(ga) * 4.5, gy = Math.max(L + 2, tg.y + 3.5), gz = tg.z + Math.sin(ga) * 4.5, kk = Math.min(1, rdt * 1.2);
+      b.gx += (gx - b.gx) * kk; b.gy += (gy - b.gy) * kk; b.gz += (gz - b.gz) * kk; b.yaw = Math.atan2(tg.x - b.gx, tg.z - b.gz);
+      b.gcd -= rdt;
+      if (b.gcd <= 0 && Math.hypot(b.gx - gx, b.gz - gz) < 3) {
+        b.gcd = 8 + Math.random() * 6;
+        const bi = LV_BOTS.findIndex((q) => q.name === b.name) + 1, under = [Math.floor(tg.x), Math.floor(tg.y - 0.5), Math.floor(tg.z)], r = Math.random();
+        if (r < 0.4 && G.platOf.has(under.join(',')) && under[1] > G.layer) this.ghostAct(2, under, null, bi);
+        else if (r < 0.8) { const err = (1.2 - b.skill) * 1.2, aim = [tg.x + (Math.random() - 0.5) * err - b.gx, tg.y + 0.9 - b.gy, tg.z + (Math.random() - 0.5) * err - b.gz]; this.ghostAct(0, [b.gx, b.gy, b.gz], aim, bi); }
+        else this.ghostAct(1, [tg.x + (Math.random() - 0.5) * 1.5, tg.y, tg.z + (Math.random() - 0.5) * 1.5], null, bi);
+        if (!b.gsaid) { b.gsaid = true; this.botSay(b, 'ghost'); }
+      }
+    }
+    // click to use your picked power
+    if (G.spect && mouseHeld && !G.gpMouse) this.ghostUse(G.gp.sel || 0);
+    G.gpMouse = mouseHeld;
+    this.ghostHud();
+  },
+  ghostHud() {
+    let el = $('lvghost'); const show = scene === 'lava' && G && G.spect && G.state === 'run';
+    if (!show) { if (el) el.hidden = true; return; }
+    if (!el) {
+      el = document.createElement('div'); el.id = 'lvghost'; el.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);display:flex;gap:8px;z-index:6';
+      LV_GP.forEach((P, i) => { const b = document.createElement('button');
+        b.style.cssText = 'position:relative;overflow:hidden;width:84px;height:60px;border-radius:12px;border:2px solid #b9c8ff;background:rgba(35,35,80,.78);color:#fff;font:bold 11px system-ui,sans-serif;cursor:pointer;padding:2px';
+        b.innerHTML = `<div style="font-size:22px;line-height:28px">${P.e}</div>${i + 1} · ${P.n}<i style="position:absolute;left:0;bottom:0;width:100%;height:0;background:rgba(0,0,0,.62);pointer-events:none"></i>`;
+        b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.ghostUse(i); }); el.appendChild(b); });
+      document.body.appendChild(el);
+    }
+    el.hidden = false;
+    [...el.children].forEach((b, i) => { b.querySelector('i').style.height = (G.gp.cd[i] / LV_GP[i].cd * 100).toFixed(0) + '%'; b.style.borderColor = G.gp.sel === i ? '#ffd36b' : '#b9c8ff'; });
+  },
   // ---------- drawing ----------
-  drawPerson(V, I, p, col) {
+  drawPerson(V, I, p, col, mat = 0) {
     const o = [p.x, p.y, p.z], y = p.yaw || 0, sw = p.mv ? Math.sin(p.t * 10) * 0.35 : 0;
-    const box = (c, h, cl) => pushBox(V, I, o, c, h, cl, y, 0), skin = [0.93, 0.76, 0.6];
+    const box = (c, h, cl) => pushBox(V, I, o, c, h, cl, y, mat), skin = [0.93, 0.76, 0.6];
     for (const s of [1, -1]) box([s * 0.12, 0.37, sw * s * 0.25], [0.11, 0.37, 0.11], col.pants);
     box([0, 1.1, 0], [0.26, 0.36, 0.14], col.shirt);
     for (const s of [1, -1]) box([s * 0.37, 1.12, -sw * s * 0.25], [0.1, 0.34, 0.1], col.shirt);
@@ -10404,6 +10536,11 @@ const Lava = {
       pushBox(V, I, p, [0, 0, 0], [0.34, 0.34, 0.34], [1, 0.35, 0.05], tt * 5, 3); pushBox(V, I, p, [0, 0, 0], [0.26, 0.26, 0.26], [1, 0.75, 0.2], tt * -7 + 0.7, 3); pushBox(V, I, p, [0, 0, 0], [0.16, 0.16, 0.16], [1, 1, 0.8], 0, 3); } }
     const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
     for (const o of G.others.values()) if (o.a && o.rd === G.rd) { const c = hex(o.c); this.drawPerson(V, I, o, { shirt: c, pants: [0.2, 0.22, 0.4], hat: c.map((v) => v * 0.6) }); }
+    { const tg = performance.now() / 1000, pale = { shirt: [0.72, 0.8, 1], pants: [0.55, 0.62, 0.9], hat: [0.85, 0.9, 1] };   // 👻 ghosts float about
+      const ghost = (q, i) => this.drawPerson(V, I, { x: q.x, y: q.y - 0.6 + Math.sin(tg * 2 + i) * 0.18, z: q.z, yaw: q.yaw || 0, t: tg, mv: false }, pale, 3);
+      if (G.state === 'run') { G.bots.forEach((b, i) => { if (!b.alive && b.x != null) ghost(b, i); }); let i = 5; for (const o of G.others.values()) if (!o.a && o.rd === G.rd) ghost(o, i++); }
+      for (const f of G.gfb || []) { pushBox(V, I, [f.x, f.y, f.z], [0, 0, 0], [0.32, 0.32, 0.32], [0.55, 0.35, 1], tg * 6, 3); pushBox(V, I, [f.x, f.y, f.z], [0, 0, 0], [0.22, 0.22, 0.22], [0.75, 0.85, 1], -tg * 8, 3); pushBox(V, I, [f.x, f.y, f.z], [0, 0, 0], [0.12, 0.12, 0.12], [1, 1, 1], 0, 3); }
+      for (const g of G.gusts || []) { for (let k = 0; k < 10; k++) { const a = k / 10 * 6.283 + tg * 7, r = 0.6 + g.t * 3 + (k % 3) * 0.3; pushBox(V, I, [g.x + Math.cos(a) * r, g.y + 0.2 + (k % 4) * 0.4, g.z + Math.sin(a) * r], [0, 0, 0], [0.18, 0.04, 0.05], [0.9, 0.95, 1], -a, 3); } } }
     // a shimmering heat glow on top of the lava
     const L = this.level(), t = performance.now() / 1000, px = E.player_x(), pz = E.player_z();
     for (let i = 0; i < 30; i++) { const a = i * 2.4 + t * 0.2, r = 3 + (i * 7) % 18; pushBox(V, I, [px + Math.cos(a) * r, L + 0.02 + Math.sin(t * 3 + i) * 0.03, pz + Math.sin(a) * r], [0, 0, 0], [0.5, 0.02, 0.5], [1, 0.75, 0.25], a, 3); }
@@ -10412,7 +10549,7 @@ const Lava = {
     const L = this.level(), list = this.aliveList(), st = (a) => a ? '<span style="color:#6fbf4a">alive</span>' : '<span style="color:#ff5a1a">melted</span>';
     const head = G.state === 'count' ? 'Get ready… ' + Math.max(0, Math.ceil(-this.elapsed())) : G.state === 'over' ? (G.result || 'Round over') : fmtTime(Math.max(0, this.elapsed()));
     const online = G.others.size ? `${G.others.size + 1} players online` : 'just you + bots';
-    return `<h2>FLOOR IS LAVA · ROUND ${G.rd}</h2><div class="big">${head}</div>${row('Map', LV_MAP_NAME[G.map] || '')}${row('Lava height', Math.max(0, L - LV_FLOOR).toFixed(1) + ' / ' + (LV_CROWN - LV_FLOOR))}${row('Players', online)}<hr>${list.map((p) => row(p.n + (p.bot ? ' 🤖' : ''), st(p.a))).join('')}<hr>${row('Wins', `${G.wins} of ${G.played}`)}${G.spect ? row('Ghost', 'WASD · Space / Shift') : ''}`;
+    return `<h2>FLOOR IS LAVA · ROUND ${G.rd}</h2><div class="big">${head}</div>${row('Map', LV_MAP_NAME[G.map] || '')}${row('Lava height', Math.max(0, L - LV_FLOOR).toFixed(1) + ' / ' + (LV_CROWN - LV_FLOOR))}${row('Players', online)}<hr>${list.map((p) => row(p.n + (p.bot ? ' 🤖' : ''), st(p.a))).join('')}<hr>${row('Wins', `${G.wins} of ${G.played}`)}${G.spect ? row('Ghost 👻', 'WASD · Space / Shift · 1-4 powers') : ''}`;
   },
 };
 // ---------- 2-PLAYER NUGGET RACE (split screen, one keyboard) ----------
@@ -11776,6 +11913,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyT' && scene === 'lobby' && !anyDialog()) doTrick();
   if (e.code === 'KeyG' && scene === 'lobby') { race.ghostOn = !race.ghostOn; store.set('ghostOn', race.ghostOn); const el = document.getElementById('ghostst'); if (el) el.textContent = race.ghostOn ? 'on' : 'off'; say(race.ghostOn ? (race.ghost ? '<b>Ghost Nugget</b> on: race your best lap!' : '<b>Ghost Nugget</b> on. Set a lap first and your ghost will race you.') : 'Ghost Nugget off.', 3000); }
   if (e.code === 'KeyF' && !anyDialog()) ride();
+  if (/^Digit[1-4]$/.test(e.code) && scene === 'lava' && G && G.spect && !anyDialog()) { Lava.ghostUse(+e.code.slice(5) - 1); return; }
   if (/^Digit[1-9]$/.test(e.code) && !anyDialog()) pick(+e.code.slice(5) - 1);
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
 });
